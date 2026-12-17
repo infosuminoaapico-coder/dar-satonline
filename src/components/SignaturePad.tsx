@@ -6,9 +6,10 @@ interface SignaturePadProps {
   lang: 'TH' | 'JP' | 'EN';
   translations: any;
   defaultName?: string;
+  savedProfileSignature?: string;
 }
 
-export default function SignaturePad({ onSave, lang, translations, defaultName = "" }: SignaturePadProps) {
+export default function SignaturePad({ onSave, lang, translations, defaultName = "", savedProfileSignature }: SignaturePadProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [typedName, setTypedName] = useState(defaultName);
@@ -178,6 +179,36 @@ export default function SignaturePad({ onSave, lang, translations, defaultName =
           </button>
         </div>
       </div>
+
+      {savedProfileSignature && (
+        <div className="p-2.5 bg-sky-50 border border-sky-200 rounded-xl flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <img
+              src={savedProfileSignature}
+              alt="Saved Profile Signature"
+              className="h-9 max-w-[110px] object-contain bg-white border border-sky-200 rounded px-1.5 py-0.5 shrink-0"
+            />
+            <div className="text-[11px] text-sky-900 leading-tight">
+              <div className="font-bold">
+                {lang === 'TH' ? 'พบลายเซ็นดิจิทัลที่บันทึกไว้แล้ว' : lang === 'JP' ? '保存済みの電子署名があります' : 'Saved digital signature available'}
+              </div>
+              <div className="text-[10px] text-sky-700">
+                {lang === 'TH' ? 'กดเพื่อนำมาใส่โดยไม่ต้องอัปโหลดใหม่' : 'Click to auto-insert'}
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSavedPreview(savedProfileSignature);
+              onSave(savedProfileSignature);
+            }}
+            className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {lang === 'TH' ? 'ใช้ลายเซ็นที่บันทึกไว้' : lang === 'JP' ? '保存済み署名を使用' : 'Use Saved'}
+          </button>
+        </div>
+      )}
 
       {signatureMode === 'draw' && (
         <div className="space-y-2">

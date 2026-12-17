@@ -12,19 +12,41 @@ import {
   Save,
   Send,
   Signature, 
-  Lock
+  Lock,
+  Mail,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { DARForm, DocumentRow, DARObjective, DocumentType, DistributionRow } from '../types/dar';
 import SignaturePad from './SignaturePad';
+import StakeholderEmailPicker, {
+  DAR_PORTAL_BASE_URL,
+  buildBilingualDarEmailContent,
+  buildEmailSignature,
+  getBilingualStatusInfo
+} from './StakeholderEmailPicker';
+import { recordAuditEvent, createPrintLogInFirestore, compressSignatureDataUrl } from '../services/firebaseService';
+import { createUniqueId, ensureUniqueItemIds } from '../utils/uniqueId';
+
+export interface EmailDispatchedPayload {
+  recipientCount: number;
+  darNo: string;
+  recipients?: string[];
+  timestamp?: string;
+  notifyUserIds?: string[];
+  darFormSnapshot?: DARForm;
+}
 
 interface DarFormViewProps {
   activeDar: DARForm | null;
-  onSave: (dar: DARForm) => void;
+  onSave: (dar: DARForm) => Promise<void> | void;
   lang: 'TH' | 'JP' | 'EN';
   translations: any;
   currentUser: any;
   allUsers: any[];
   setTab: (tab: string) => void;
+  onEmailDispatched?: (info: EmailDispatchedPayload) => Promise<void> | void;
+  onSaveUserSignature?: (dataUrl: string) => void;
 }
 
 const DEPARTMENTS_LIST = [
@@ -39,11 +61,17 @@ export default function DarFormView({
   translations,
   currentUser,
   allUsers,
-  setTab
+  setTab,
+  onEmailDispatched,
+  onSaveUserSignature
 }: DarFormViewProps) {
   const t = translations[lang];
 
   // Form State
+  const [draftId, setDraftId] = useState<string>(
+    () => activeDar?.id || createUniqueId('dar')
+  );
+  const [isSavingForm, setIsSavingForm] = useState(false);
   const [darNo, setDarNo] = useState('');
   const [createdDate, setCreatedDate] = useState(new Date().toISOString().substring(0, 10));
   const [department, setDepartment] = useState(currentUser.department === 'IT Infrastructure' ? 'Production (PD)' : currentUser.department);
@@ -58,7 +86,7 @@ export default function DarFormView({
   // Document grid rows
   const [documents, setDocuments] = useState<DocumentRow[]>([
     {
-      id: 'row_' + Date.now() + '_0',
+      id: createUniqueId('row'),
       no: 1,
       documentNo: '',
       documentName: '',
@@ -123,9 +151,15 @@ export default function DarFormView({
   const [aiReportText, setAiReportText] = useState('');
   const [aiAnalysisTargetRowIndex, setAiAnalysisTargetRowIndex] = useState(0);
 
+  // Stakeholder email selection state
+  const [notifyUserIds, setNotifyUserIds] = useState<string[]>([]);
+  const [lastEmailSentAt, setLastEmailSentAt] = useState<string | undefined>(undefined);
+  const [showStakeholderPanel, setShowStakeholderPanel] = useState(false);
+
   // Load existing activeDar if writing/reviewing
   useEffect(() => {
     if (activeDar) {
+      setDraftId(activeDar.id);
       setDarNo(activeDar.darNo);
       setCreatedDate(activeDar.createdDate);
       setDepartment(activeDar.department);
@@ -134,7 +168,7 @@ export default function DarFormView({
       setObjectiveOtherDetails(activeDar.objectiveOtherDetails || '');
       setDocumentTypes(activeDar.documentTypes);
       setDocTypeOtherDetails(activeDar.documentTypeOtherDetails || '');
-      setDocuments(activeDar.documents);
+      setDocuments(ensureUniqueItemIds(activeDar.documents || []));
       setHasHardCopy(activeDar.hasHardCopy);
       setHardCopyQty(activeDar.hardCopyQty);
       setHasSoftFile(activeDar.hasSoftFile);
@@ -149,14 +183,38 @@ export default function DarFormView({
       });
       setDistributions(mergedDists);
 
-      // Signatures mapping
-      setRequesterSign(activeDar.requestedBy?.signUrl);
-      setRequesterName(activeDar.requestedBy?.name || '');
-      setRequesterDate(activeDar.requestedBy?.date || '');
+      // Signatures mapping with automatic insertion of saved user signature when step is pending
+      const todayStr = new Date().toISOString().substring(0, 10);
+      const canAutoInsertRequester =
+        !activeDar.requestedBy?.signUrl &&
+        activeDar.status === 'draft' &&
+        Boolean(currentUser.signatureUrl);
 
-      setCheckingSign(activeDar.checkedBy?.signUrl);
-      setCheckingName(activeDar.checkedBy?.name || '');
-      setCheckingDate(activeDar.checkedBy?.date || '');
+      setRequesterSign(
+        activeDar.requestedBy?.signUrl ||
+        (canAutoInsertRequester ? currentUser.signatureUrl : undefined)
+      );
+      setRequesterName(activeDar.requestedBy?.name || currentUser.nameTh || currentUser.name || '');
+      setRequesterDate(activeDar.requestedBy?.date || todayStr);
+
+      const canAutoInsertChecker =
+        !activeDar.checkedBy?.signUrl &&
+        (activeDar.status === 'pending_approval' || activeDar.status === 'rejected') &&
+        (currentUser.role === 'Approver' || currentUser.role === 'Admin') &&
+        Boolean(currentUser.signatureUrl);
+
+      setCheckingSign(
+        activeDar.checkedBy?.signUrl ||
+        (canAutoInsertChecker ? currentUser.signatureUrl : undefined)
+      );
+      setCheckingName(
+        activeDar.checkedBy?.name ||
+        (canAutoInsertChecker ? (currentUser.nameTh || currentUser.name || '') : '')
+      );
+      setCheckingDate(
+        activeDar.checkedBy?.date ||
+        (canAutoInsertChecker ? todayStr : '')
+      );
       setCheckingComment(activeDar.checkedBy?.comment || '');
 
       setDccChecked(activeDar.dccChecklist?.checked || false);
@@ -169,19 +227,34 @@ export default function DarFormView({
       setDccMasterListDate(activeDar.dccChecklist?.masterListDate || '');
       setDccRemark(activeDar.dccChecklist?.dccRemark || '');
 
+      const canAutoInsertQmr =
+        !activeDar.qmrApproval?.signUrl &&
+        activeDar.status === 'pending_qmr' &&
+        (currentUser.role === 'QMR' || currentUser.role === 'Admin') &&
+        Boolean(currentUser.signatureUrl);
+
       setQmrStatus(activeDar.qmrApproval?.status || '');
       setQmrComment(activeDar.qmrApproval?.comment || '');
-      setQmrSign(activeDar.qmrApproval?.signUrl);
-      setQmrDate(activeDar.qmrApproval?.date || '');
+      setQmrSign(
+        activeDar.qmrApproval?.signUrl ||
+        (canAutoInsertQmr ? currentUser.signatureUrl : undefined)
+      );
+      setQmrDate(
+        activeDar.qmrApproval?.date ||
+        (canAutoInsertQmr ? todayStr : '')
+      );
+      setNotifyUserIds(activeDar.notifyUserIds || []);
+      setLastEmailSentAt(activeDar.lastEmailSentAt);
     } else {
       // Create new draft initialization
+      setDraftId(createUniqueId('dar'));
       setDarNo('DAR-' + new Date().getFullYear() + '-' + String(Math.floor(Math.random() * 8999) + 1000));
       setCreatedDate(new Date().toISOString().substring(0, 10));
       setObjective('new_register');
       setDocumentTypes(['work_instruction']);
       setDocuments([
         {
-          id: 'row_' + Date.now() + '_0',
+          id: createUniqueId('row'),
           no: 1,
           documentNo: '',
           documentName: '',
@@ -213,6 +286,8 @@ export default function DarFormView({
       setQmrStatus('');
       setQmrSign(undefined);
       setAiReportText('');
+      setNotifyUserIds([]);
+      setLastEmailSentAt(undefined);
     }
   }, [activeDar, currentUser]);
 
@@ -230,7 +305,7 @@ export default function DarFormView({
   // Add Row in Document Grid
   const addDocumentRow = () => {
     const newRow: DocumentRow = {
-      id: 'row_' + Date.now() + '_' + documents.length,
+      id: createUniqueId('row'),
       no: documents.length + 1,
       documentNo: '',
       documentName: '',
@@ -280,91 +355,196 @@ export default function DarFormView({
     }));
   };
 
-  // Save changes draft state
-  const handleActionSaveDraft = (isSubmitting: boolean = false) => {
-    const compiledForm: DARForm = {
-      id: activeDar?.id || 'dar_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
-      darNo: darNo || 'DAR-TEMP-' + Date.now(),
-      createdDate,
-      department,
-      section,
-      draft: !isSubmitting,
-      status: isSubmitting ? 'pending_approval' : 'draft',
-      objective,
-      objectiveOtherDetails,
-      documentTypes,
-      documentTypeOtherDetails: docTypeOtherDetails,
-      documents,
-      hasHardCopy,
-      hardCopyQty,
-      hasSoftFile,
-      softFileLocation,
-      relatedDocs,
-      relatedDocsRemarks,
-      distributions,
-      requestedBy: {
-        userId: activeDar ? activeDar.requestedBy?.userId : currentUser.id,
-        name: requesterName,
-        nameEng: activeDar ? activeDar.requestedBy?.nameEng : (currentUser.nameEng || currentUser.username),
-        signUrl: requesterSign,
-        date: requesterDate
-      },
-      checkedBy: {
-        userId: activeDar?.checkedBy?.userId || undefined,
-        name: checkingName || activeDar?.checkedBy?.name || undefined,
-        signUrl: checkingSign || activeDar?.checkedBy?.signUrl || undefined,
-        date: checkingDate || activeDar?.checkedBy?.date || undefined,
-        comment: checkingComment || activeDar?.checkedBy?.comment || undefined
-      },
-      dccChecklist: {
-        userId: activeDar?.dccChecklist?.userId || undefined,
-        checked: dccChecked,
-        hasApprovedDoc: dccHasApproved,
-        isNoCorrect: dccIsNoCorrect,
-        isRevisionCorrect: dccIsRevCorrect,
-        receiveDate: dccReceiveDate,
-        effectiveDate: dccEffectiveDate,
-        distributedDate: dccDistributedDate,
-        masterListDate: dccMasterListDate,
-        dccRemark
-      },
-      qmrApproval: {
-        userId: activeDar?.qmrApproval?.userId || undefined,
-        status: qmrStatus,
-        comment: qmrComment,
-        signUrl: qmrSign,
-        date: qmrDate
-      },
-      printCount: activeDar?.printCount || 0,
-      version: activeDar?.version || 1
-    };
+  const buildCompiledForm = (isSubmitting: boolean = false, emailSentAtOverride?: string): DARForm => ({
+    id: activeDar?.id || draftId,
+    darNo: darNo || 'DAR-TEMP-' + Date.now(),
+    createdDate,
+    department,
+    section,
+    draft: activeDar ? (isSubmitting ? false : activeDar.draft) : !isSubmitting,
+    status: isSubmitting
+      ? 'pending_approval'
+      : activeDar?.status && activeDar.status !== 'draft'
+      ? activeDar.status
+      : 'draft',
+    objective,
+    objectiveOtherDetails,
+    documentTypes,
+    documentTypeOtherDetails: docTypeOtherDetails,
+    documents,
+    hasHardCopy,
+    hardCopyQty,
+    hasSoftFile,
+    softFileLocation,
+    relatedDocs,
+    relatedDocsRemarks,
+    distributions,
+    requestedBy: {
+      userId: activeDar?.requestedBy?.userId || currentUser.id,
+      name: requesterName,
+      nameEng: activeDar ? activeDar.requestedBy?.nameEng : (currentUser.nameEng || currentUser.username),
+      signUrl: requesterSign,
+      date: requesterDate
+    },
+    checkedBy: {
+      userId: activeDar?.checkedBy?.userId || undefined,
+      name: checkingName || activeDar?.checkedBy?.name || undefined,
+      signUrl: checkingSign || activeDar?.checkedBy?.signUrl || undefined,
+      date: checkingDate || activeDar?.checkedBy?.date || undefined,
+      comment: checkingComment || activeDar?.checkedBy?.comment || undefined
+    },
+    dccChecklist: {
+      userId: activeDar?.dccChecklist?.userId || undefined,
+      checked: dccChecked,
+      hasApprovedDoc: dccHasApproved,
+      isNoCorrect: dccIsNoCorrect,
+      isRevisionCorrect: dccIsRevCorrect,
+      receiveDate: dccReceiveDate,
+      effectiveDate: dccEffectiveDate,
+      distributedDate: dccDistributedDate,
+      masterListDate: dccMasterListDate,
+      dccRemark
+    },
+    qmrApproval: {
+      userId: activeDar?.qmrApproval?.userId || undefined,
+      status: qmrStatus,
+      comment: qmrComment,
+      signUrl: qmrSign,
+      date: qmrDate
+    },
+    notifyUserIds,
+    lastEmailSentAt: emailSentAtOverride || lastEmailSentAt,
+    printCount: activeDar?.printCount || 0,
+    version: activeDar?.version || 1
+  });
 
-    onSave(compiledForm);
+  // Save changes draft or submit state immediately to Firebase + local store
+  const handleActionSaveDraft = async (isSubmitting: boolean = false) => {
+    if (isSavingForm) return;
+    setIsSavingForm(true);
 
-    // Audit trail log action
-    const actionStr = isSubmitting ? 'Submit DAR Flow' : 'Create/Save DAR draft';
-    const detailStr = isSubmitting 
-      ? `ส่งเอกสารหมายเลข ${compiledForm.darNo} (${documents[0]?.documentName}) เข้าสู่ขั้นตอนการอนุมัติ ISO` 
-      : `ทำการแก้ไขบันทึกแบบร่างเอกสาร ${compiledForm.darNo}`;
-      
-    const logEvent = {
-      id: 'log_' + Date.now() + '_' + Math.floor(Math.random() * 100),
-      timestamp: new Date().toISOString(),
-      userId: currentUser.id,
-      username: currentUser.username,
-      role: currentUser.role,
-      action: actionStr,
-      details: detailStr,
-      ipAddress: '127.0.0.1'
-    };
+    try {
+      const nowIso = new Date().toISOString();
+      const selectedRecipients =
+        isSubmitting && notifyUserIds.length > 0
+          ? allUsers.filter((u) => notifyUserIds.includes(u.id) && u.email)
+          : [];
+      const uniqueEmails = Array.from(new Set(selectedRecipients.map((u) => u.email.trim())));
 
-    fetch('/api/audits', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(logEvent)
-    }).catch(err => console.error(err));
+      const compiledForm = buildCompiledForm(
+        isSubmitting,
+        uniqueEmails.length > 0 ? nowIso : undefined
+      );
 
-    setTab('dashboard');
+      // Save immediately to Firebase Firestore + backend backup
+      await Promise.resolve(onSave(compiledForm));
+
+      // Dispatch email using the currently logged-in user's email if stakeholders were ticked
+      if (isSubmitting && uniqueEmails.length > 0) {
+        const viewDocUrl = `${DAR_PORTAL_BASE_URL}?tab=dar_form&darNo=${encodeURIComponent(compiledForm.darNo)}`;
+        const approvalUrl = `${DAR_PORTAL_BASE_URL}?tab=approval&darNo=${encodeURIComponent(compiledForm.darNo)}`;
+        const emailContent = buildBilingualDarEmailContent({
+          darContext: {
+            darNo: compiledForm.darNo,
+            docNo: documents[0]?.documentNo,
+            docName: documents[0]?.documentName,
+            status: compiledForm.status,
+            details: documents[0]?.details,
+            createdDate,
+            department,
+            section
+          },
+          currentUser,
+          systemPortalUrl: DAR_PORTAL_BASE_URL,
+          viewDocUrl,
+          approvalUrl
+        });
+
+        const statusInfo = getBilingualStatusInfo(compiledForm.status);
+        const senderDisplayName = currentUser.nameEng || currentUser.nameTh || currentUser.name || currentUser.username;
+
+        try {
+          const emailRes = await fetch('/api/send-email', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              recipients: uniqueEmails,
+              recipientNames: selectedRecipients.map((u) => u.nameEng || u.nameTh || u.username),
+              subject: emailContent.subject,
+              message: emailContent.message,
+              darNo: compiledForm.darNo,
+              systemUrl: viewDocUrl,
+              approvalUrl,
+              portalUrl: DAR_PORTAL_BASE_URL,
+              darDetails: {
+                darNo: compiledForm.darNo,
+                docNo: documents[0]?.documentNo || '-',
+                docName: documents[0]?.documentName || '-',
+                department: department || '-',
+                section: section || '',
+                deptLabel: [department, section].filter(Boolean).join(' / ') || '-',
+                status: compiledForm.status,
+                statusTh: statusInfo.th,
+                statusEn: statusInfo.en,
+                statusCombined: statusInfo.combined,
+                badgeBg: statusInfo.badgeBg,
+                badgeText: statusInfo.badgeText,
+                badgeBorder: statusInfo.badgeBorder,
+                details: documents[0]?.details || '-',
+                createdDate,
+                requestedByName: requesterName
+              },
+              sender: {
+                id: currentUser.id,
+                username: currentUser.username,
+                role: currentUser.role,
+                name: senderDisplayName,
+                email: currentUser.email,
+                department: currentUser.department,
+                position: currentUser.position,
+                signatureText: buildEmailSignature(currentUser)
+              }
+            })
+          });
+          const data = await emailRes.json();
+          if (data.success) {
+            await Promise.resolve(
+              onEmailDispatched?.({
+                recipientCount: data.recipientCount,
+                darNo: compiledForm.darNo,
+                recipients: data.recipients,
+                timestamp: data.timestamp || nowIso,
+                notifyUserIds,
+                darFormSnapshot: compiledForm
+              })
+            );
+          }
+        } catch (err) {
+          console.error('Auto email dispatch on submit failed:', err);
+        }
+      }
+
+      // Audit trail log action
+      const actionStr = isSubmitting ? 'Submit DAR Flow' : 'Create/Save DAR draft';
+      const detailStr = isSubmitting
+        ? `ส่งเอกสารหมายเลข ${compiledForm.darNo} (${documents[0]?.documentName || '-'}) เข้าสู่ขั้นตอนการอนุมัติ ISO`
+        : `ทำการแก้ไขบันทึกแบบร่างเอกสาร ${compiledForm.darNo}`;
+
+      const logEvent = {
+        id: createUniqueId('log'),
+        timestamp: new Date().toISOString(),
+        userId: currentUser.id,
+        username: currentUser.username,
+        role: currentUser.role,
+        action: actionStr,
+        details: detailStr,
+        ipAddress: '127.0.0.1'
+      };
+
+      recordAuditEvent(logEvent).catch(err => console.error(err));
+    } finally {
+      setIsSavingForm(false);
+    }
   };
 
   // Perform Gemini Smart compliance audit review on document change text inputs!
@@ -406,7 +586,7 @@ export default function DarFormView({
   const handlePrintDocument = () => {
     // Audit log print event
     const printEvent = {
-      id: 'print_' + Date.now(),
+      id: createUniqueId('print'),
       darId: activeDar?.id || 'new_dar',
       darNo: darNo || 'N/A',
       printedBy: currentUser.name + ` (${currentUser.role})`,
@@ -415,26 +595,23 @@ export default function DarFormView({
       reason: 'สั่งพิมพ์ใบ DAR และบันทึกจัดทำหลักฐานลายเซ็นควบคุม DCC'
     };
 
+    createPrintLogInFirestore(printEvent).catch(err => console.error(err));
+
     fetch('/api/prints', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(printEvent)
     })
     .then(() => {
-      // Append an audit trail log
-      return fetch('/api/audits', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: 'log_' + Date.now(),
-          timestamp: new Date().toISOString(),
-          userId: currentUser.id,
-          username: currentUser.username,
-          role: currentUser.role,
-          action: 'Print DAR Doc',
-          details: `สั่งจัดเตรียมพิมพ์ / ส่งออกไฟล์เอกสารควบคุม หมายเลข ${darNo}`,
-          ipAddress: '127.0.0.1'
-        })
+      return recordAuditEvent({
+        id: createUniqueId('log'),
+        timestamp: new Date().toISOString(),
+        userId: currentUser.id,
+        username: currentUser.username,
+        role: currentUser.role,
+        action: 'Print DAR Doc',
+        details: `สั่งจัดเตรียมพิมพ์ / ส่งออกไฟล์เอกสารควบคุม หมายเลข ${darNo}`,
+        ipAddress: '127.0.0.1'
       });
     })
     .then(() => {
@@ -479,22 +656,102 @@ export default function DarFormView({
           )}
 
           <button
+            disabled={isSavingForm}
             onClick={() => handleActionSaveDraft(false)}
-            className="px-3.5 py-1.5 border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="px-3.5 py-1.5 border border-slate-200 hover:border-slate-300 hover:bg-slate-50 disabled:opacity-50 text-slate-800 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <Save className="w-4 h-4 text-slate-600" />
             {lang === 'TH' ? 'บันทึกร่าง' : lang === 'JP' ? '下書き保存' : 'Save Draft'}
           </button>
 
           <button
+            type="button"
+            onClick={() => setShowStakeholderPanel(!showStakeholderPanel)}
+            className={`px-3.5 py-1.5 border text-xs font-bold rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              showStakeholderPanel || notifyUserIds.length > 0
+                ? 'bg-sky-50 border-sky-300 text-sky-800 hover:bg-sky-100'
+                : 'border-sky-200 hover:bg-sky-50 text-sky-700'
+            }`}
+          >
+            <Mail className="w-4 h-4 text-sky-600" />
+            <span>
+              {lang === 'TH'
+                ? `แจ้งเตือนผู้เกี่ยวข้อง (${notifyUserIds.length})`
+                : lang === 'JP'
+                ? `関係者メール通知 (${notifyUserIds.length})`
+                : `Notify Stakeholders (${notifyUserIds.length})`}
+            </span>
+            {showStakeholderPanel ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+
+          <button
+            disabled={isSavingForm}
             onClick={() => handleActionSaveDraft(true)}
-            className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all shadow-md shadow-blue-500/10 cursor-pointer"
+            className="px-4 py-1.5 bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 transition-all shadow-md shadow-sky-500/10 cursor-pointer whitespace-nowrap shrink-0"
           >
             <Send className="w-4 h-4" />
-            {lang === 'TH' ? 'ส่งขออนุมัติ' : lang === 'JP' ? '決裁申請' : 'Submit Approval'}
+            {isSavingForm
+              ? (lang === 'TH' ? 'กำลังบันทึกลง Firebase...' : 'Saving...')
+              : (lang === 'TH' ? 'ส่งขออนุมัติ' : lang === 'JP' ? '決裁申請' : 'Submit Approval')}
           </button>
         </div>
       </div>
+
+      {/* Collapsible Stakeholder Email Notification Panel (No-Print) */}
+      {showStakeholderPanel && (
+        <div className="max-w-[820px] mx-auto no-print">
+          <StakeholderEmailPicker
+            allUsers={allUsers}
+            selectedUserIds={notifyUserIds}
+            onChangeSelected={setNotifyUserIds}
+            darContext={{
+              darNo,
+              docNo: documents[0]?.documentNo,
+              docName: documents[0]?.documentName,
+              status: activeDar?.status || 'draft',
+              details: documents[0]?.details,
+              createdDate,
+              department,
+              section,
+              objective,
+              objectiveOtherDetails,
+              documentTypes,
+              documentTypeOtherDetails: docTypeOtherDetails,
+              documents,
+              hasHardCopy,
+              hardCopyQty,
+              hasSoftFile,
+              softFileLocation,
+              requestedByName: requesterName,
+              requestedByDate: requesterDate,
+              requesterSignUrl: requesterSign,
+              checkedByName: checkingName,
+              checkedByDate: checkingDate,
+              checkingSignUrl: checkingSign,
+              dccRemark,
+              dccEffectiveDate,
+              qmrStatus,
+              qmrDate,
+              qmrSignUrl: qmrSign
+            }}
+            currentUser={currentUser}
+            lang={lang}
+            compact
+            onEmailDispatched={(info) => {
+              setLastEmailSentAt(info.timestamp);
+              const snapshot = buildCompiledForm(activeDar ? !activeDar.draft : false, info.timestamp);
+              onEmailDispatched?.({
+                recipientCount: info.recipientCount,
+                darNo,
+                recipients: info.recipients,
+                timestamp: info.timestamp,
+                notifyUserIds,
+                darFormSnapshot: snapshot
+              });
+            }}
+          />
+        </div>
+      )}
 
       {/* Dynamic exact A4 Portrait Print layout standard styles */}
       <style dangerouslySetInnerHTML={{ __html: `
@@ -969,7 +1226,16 @@ export default function DarFormView({
 
               <div className="py-2 flex flex-col items-center justify-center min-h-[60px] bg-slate-50 border border-dashed border-slate-200 rounded relative">
                 {requesterSign ? (
-                  <img src={requesterSign} alt="Requester Sign" className="h-10 object-contain" />
+                  <>
+                    <img src={requesterSign} alt="Requester Sign" className="h-10 object-contain" />
+                    <button
+                      type="button"
+                      onClick={() => setActiveSignTarget('requester')}
+                      className="absolute top-1 right-1 px-1.5 py-0.5 text-[8px] font-bold bg-white/90 hover:bg-sky-50 text-sky-700 border border-sky-200 rounded no-print cursor-pointer"
+                    >
+                      {lang === 'TH' ? 'เปลี่ยน' : 'Edit'}
+                    </button>
+                  </>
                 ) : (
                   <button
                     type="button"
@@ -1015,7 +1281,18 @@ export default function DarFormView({
 
               <div className="py-2 flex flex-col items-center justify-center min-h-[60px] bg-slate-50 border border-dashed border-slate-200 rounded relative">
                 {checkingSign ? (
-                  <img src={checkingSign} alt="Checker Sign" className="h-10 object-contain" />
+                  <>
+                    <img src={checkingSign} alt="Checker Sign" className="h-10 object-contain" />
+                    {(currentUser.role === 'Approver' || currentUser.role === 'Admin') && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveSignTarget('checker')}
+                        className="absolute top-1 right-1 px-1.5 py-0.5 text-[8px] font-bold bg-white/90 hover:bg-sky-50 text-sky-700 border border-sky-200 rounded no-print cursor-pointer"
+                      >
+                        {lang === 'TH' ? 'เปลี่ยน' : 'Edit'}
+                      </button>
+                    )}
+                  </>
                 ) : (
                   <button
                     type="button"
@@ -1195,7 +1472,18 @@ export default function DarFormView({
               {/* QMR signature */}
               <div className="py-1 bg-slate-100 border border-slate-200 rounded min-h-[50px] flex items-center justify-center relative">
                 {qmrSign ? (
-                  <img src={qmrSign} alt="QMR Sign" className="h-10 object-contain" />
+                  <>
+                    <img src={qmrSign} alt="QMR Sign" className="h-10 object-contain" />
+                    {(currentUser.role === 'QMR' || currentUser.role === 'Admin') && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveSignTarget('qmr')}
+                        className="absolute top-1 right-1 px-1.5 py-0.5 text-[8px] font-bold bg-white/90 hover:bg-sky-50 text-sky-700 border border-sky-200 rounded no-print cursor-pointer"
+                      >
+                        {lang === 'TH' ? 'เปลี่ยน' : 'Edit'}
+                      </button>
+                    )}
+                  </>
                 ) : (
                   <button
                     type="button"
@@ -1270,19 +1558,22 @@ export default function DarFormView({
             <SignaturePad 
               lang={lang}
               translations={translations}
-              defaultName={activeSignTarget === 'requester' ? requesterName : activeSignTarget === 'checker' ? checkingName : 'K. Sato'}
-              onSave={(dataUrl) => {
+              defaultName={activeSignTarget === 'requester' ? requesterName : activeSignTarget === 'checker' ? checkingName : (currentUser.nameEng || currentUser.name)}
+              savedProfileSignature={currentUser.signatureUrl}
+              onSave={async (rawDataUrl) => {
+                const compressed = await compressSignatureDataUrl(rawDataUrl);
                 if (activeSignTarget === 'requester') {
-                  setRequesterSign(dataUrl);
+                  setRequesterSign(compressed);
                   setRequesterDate(new Date().toISOString().substring(0, 10));
                 } else if (activeSignTarget === 'checker') {
-                  setCheckingSign(dataUrl);
+                  setCheckingSign(compressed);
                   setCheckingDate(new Date().toISOString().substring(0, 10));
-                  setCheckingName(currentUser.name);
+                  setCheckingName(currentUser.nameTh || currentUser.name);
                 } else if (activeSignTarget === 'qmr') {
-                  setQmrSign(dataUrl);
+                  setQmrSign(compressed);
                   setQmrDate(new Date().toISOString().substring(0, 10));
                 }
+                onSaveUserSignature?.(compressed);
                 setActiveSignTarget(null);
               }}
             />

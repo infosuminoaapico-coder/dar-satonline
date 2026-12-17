@@ -15,6 +15,9 @@ import {
 } from 'lucide-react';
 import { User, UserRole } from '../types/dar';
 import SignaturePad from './SignaturePad';
+import { recordAuditEvent, compressSignatureDataUrl } from '../services/firebaseService';
+import { hasValidEmployeeEmail, saveRememberedSignature } from '../utils/signatureStorage';
+import { createUniqueId } from '../utils/uniqueId';
 
 interface UserManagementViewProps {
   allUsers: User[];
@@ -68,7 +71,7 @@ export default function UserManagementView({
 
     // Append audit log
     const auditLog = {
-      id: 'log_' + Date.now(),
+      id: createUniqueId('log'),
       timestamp: new Date().toISOString(),
       userId: currentUser.id,
       username: currentUser.username,
@@ -78,11 +81,7 @@ export default function UserManagementView({
       ipAddress: '127.0.0.1'
     };
 
-    fetch('/api/audits', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(auditLog)
-    }).catch(err => console.error(err));
+    recordAuditEvent(auditLog).catch(err => console.error(err));
 
     setEditingUserId(null);
   };
@@ -114,7 +113,7 @@ export default function UserManagementView({
 
       {/* Users list grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {allUsers.map((user) => {
+        {allUsers.filter((user) => hasValidEmployeeEmail(user)).map((user) => {
           const isEditing = editingUserId === user.id;
           const currentName = lang === 'TH' ? user.name : lang === 'JP' ? user.nameJp : user.username;
 
@@ -305,29 +304,26 @@ export default function UserManagementView({
                           const file = e.target.files?.[0];
                           if (!file) return;
                           const reader = new FileReader();
-                          reader.onload = (event) => {
-                            const dataUrl = event.target?.result as string;
-                            if (dataUrl) {
+                          reader.onload = async (event) => {
+                            const rawDataUrl = event.target?.result as string;
+                            if (rawDataUrl) {
+                              const dataUrl = await compressSignatureDataUrl(rawDataUrl);
+                              saveRememberedSignature(user, dataUrl);
                               onUpdateUser({
                                 ...user,
                                 signatureUrl: dataUrl
                               });
                               setShowSignaturePadForId(null);
                               
-                              // Append audit log
-                              fetch('/api/audits', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({
-                                  id: 'log_' + Date.now(),
-                                  timestamp: new Date().toISOString(),
-                                  userId: currentUser.id,
-                                  username: currentUser.username,
-                                  role: currentUser.role,
-                                  action: 'Upload Signature Image',
-                                  details: `อัปโหลดลายภาพเซ็นมาตรฐานของบัญชี @${user.username}`,
-                                  ipAddress: '127.0.0.1'
-                                })
+                              recordAuditEvent({
+                                id: createUniqueId('log'),
+                                timestamp: new Date().toISOString(),
+                                userId: currentUser.id,
+                                username: currentUser.username,
+                                role: currentUser.role,
+                                action: 'Upload Signature Image',
+                                details: `อัปโหลดลายภาพเซ็นมาตรฐานของบัญชี @${user.username}`,
+                                ipAddress: '127.0.0.1'
                               }).catch(err => console.error(err));
                             }
                           };
@@ -347,26 +343,22 @@ export default function UserManagementView({
                       translations={translations}
                       lang={lang}
                       onSave={(img) => {
+                        saveRememberedSignature(user, img);
                         onUpdateUser({
                           ...user,
                           signatureUrl: img
                         });
                         setShowSignaturePadForId(null);
                         
-                        // Append audit log
-                        fetch('/api/audits', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({
-                            id: 'log_' + Date.now(),
-                            timestamp: new Date().toISOString(),
-                            userId: currentUser.id,
-                            username: currentUser.username,
-                            role: currentUser.role,
-                            action: 'Register Signature data',
-                            details: `อัปเดตลายมือชื่อดิจิทัลเก็บเข้าสู่ฐานนิเวศบัญชี @${user.username}`,
-                            ipAddress: '127.0.0.1'
-                          })
+                        recordAuditEvent({
+                          id: createUniqueId('log'),
+                          timestamp: new Date().toISOString(),
+                          userId: currentUser.id,
+                          username: currentUser.username,
+                          role: currentUser.role,
+                          action: 'Register Signature data',
+                          details: `อัปเดตลายมือชื่อดิจิทัลเก็บเข้าสู่ฐานนิเวศบัญชี @${user.username}`,
+                          ipAddress: '127.0.0.1'
                         }).catch(err => console.error(err));
                       }}
                     />

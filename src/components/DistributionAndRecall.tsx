@@ -11,30 +11,43 @@ import {
   History, 
   Building2,
   CalendarDays,
-  FileText
+  FileText,
+  Mail
 } from 'lucide-react';
 import { DARForm, User, DistributionRow } from '../types/dar';
 import SignaturePad from './SignaturePad';
+import StakeholderEmailPicker from './StakeholderEmailPicker';
+import { EmailDispatchedPayload } from './DarFormView';
+import { buildDarTemplateInputFromForm } from '../utils/darTemplateImage';
+import { createUniqueId } from '../utils/uniqueId';
 
 interface DistributionAndRecallProps {
   dars: DARForm[];
   currentUser: User;
+  allUsers: User[];
   lang: 'TH' | 'JP' | 'EN';
   translations: any;
   onUpdateDistribution: (darId: string, distributions: DistributionRow[], actionLogEntry?: any) => void;
+  onEmailSent?: (info: EmailDispatchedPayload) => Promise<void> | void;
+  onSaveUserSignature?: (dataUrl: string) => void;
 }
 
 export default function DistributionAndRecall({
   dars,
   currentUser,
+  allUsers,
   lang,
   translations,
-  onUpdateDistribution
+  onUpdateDistribution,
+  onEmailSent,
+  onSaveUserSignature
 }: DistributionAndRecallProps) {
   const t = translations[lang];
   const [activeSection, setActiveSection] = useState<'distribute' | 'recall'>('distribute');
   const [selectedDarId, setSelectedDarId] = useState<string | null>(null);
   const [activeSignTargetDept, setActiveSignTargetDept] = useState<string | null>(null);
+  const [showDistEmailPicker, setShowDistEmailPicker] = useState(false);
+  const [distEmailSelectedIds, setDistEmailSelectedIds] = useState<string[]>([]);
 
   // Filter approved DARs which have distribution requests (some department has A4/A3 copy > 0)
   const approvedDars = dars.filter(d => d.status === 'approved');
@@ -61,7 +74,7 @@ export default function DistributionAndRecall({
     
     // Create an audit log trace details
     const actionLog = {
-      id: 'log_' + Date.now(),
+      id: createUniqueId('log'),
       timestamp: new Date().toISOString(),
       userId: currentUser.id,
       username: currentUser.username,
@@ -95,7 +108,7 @@ export default function DistributionAndRecall({
 
     // Create audit log trace details
     const actionLog = {
-      id: 'log_' + Date.now(),
+      id: createUniqueId('log'),
       timestamp: new Date().toISOString(),
       userId: currentUser.id,
       username: currentUser.username,
@@ -164,11 +177,18 @@ export default function DistributionAndRecall({
               return (
                 <button
                   key={dar.id}
-                  onClick={() => setSelectedDarId(dar.id)}
+                  onClick={() => {
+                    setSelectedDarId(dar.id);
+                    const initialIds = new Set<string>(dar.notifyUserIds || []);
+                    if (dar.requestedBy?.userId && allUsers.some((u) => u.id === dar.requestedBy.userId)) {
+                      initialIds.add(dar.requestedBy.userId);
+                    }
+                    setDistEmailSelectedIds(Array.from(initialIds));
+                  }}
                   className={`w-full text-left p-3.5 rounded-xl border transition-all flex justify-between items-start gap-2 relative group cursor-pointer ${
                     selectedDarId === dar.id 
-                      ? 'bg-indigo-50/20 border-indigo-400 shadow-sm' 
-                      : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50/40'
+                      ? 'bg-sky-50/70 border-sky-400 shadow-sm' 
+                      : 'border-slate-200 hover:border-sky-300 hover:bg-sky-50/30'
                   }`}
                 >
                   <div className="space-y-1 pr-1 truncate">
@@ -184,7 +204,7 @@ export default function DistributionAndRecall({
                   </div>
 
                   {worksRequired > 0 && (
-                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${activeSection === 'distribute' ? 'bg-amber-100 text-amber-800' : 'bg-indigo-100 text-indigo-800 animate-pulse'}`}>
+                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full shrink-0 tabular-nums ${activeSection === 'distribute' ? 'bg-amber-100 text-amber-800' : 'bg-sky-100 text-sky-800'}`}>
                       {worksRequired} tasks
                     </span>
                   )}
@@ -217,7 +237,7 @@ export default function DistributionAndRecall({
           ) : (
             <div className="space-y-4">
               {/* Document mini stats banner */}
-              <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+              <div className="p-4 bg-sky-50/60 border border-sky-200 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                 <div className="space-y-1 info-block">
                   <div className="flex items-center gap-2">
                     <span className="text-[10px] bg-emerald-600 text-white font-mono px-2 py-0.5 rounded-full font-bold">
@@ -232,7 +252,59 @@ export default function DistributionAndRecall({
                     {lang === 'TH' ? 'ผู้มีอำนาจตรวจสอบ: ' : 'Authorized auditor: ' } <strong>{selectedDar.checkedBy?.name || 'Approved' }</strong> | มีผลบังคับใช้ (Effective Date): <strong>{selectedDar.dccChecklist?.effectiveDate || 'Within 7 days'}</strong>
                   </p>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowDistEmailPicker(!showDistEmailPicker)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                    showDistEmailPicker
+                      ? 'bg-sky-600 text-white border-sky-600'
+                      : 'bg-white text-sky-700 hover:bg-sky-100 border-sky-200'
+                  }`}
+                >
+                  <Mail className="w-4 h-4" />
+                  <span>
+                    {lang === 'TH'
+                      ? 'แจ้งเตือนเมล์ผู้ที่เกี่ยวข้อง'
+                      : lang === 'JP'
+                      ? '関係者へメール通知'
+                      : 'Notify Stakeholders'}
+                  </span>
+                </button>
               </div>
+
+              {showDistEmailPicker && (
+                <StakeholderEmailPicker
+                  allUsers={allUsers}
+                  selectedUserIds={distEmailSelectedIds}
+                  onChangeSelected={setDistEmailSelectedIds}
+                  darContext={{
+                    ...buildDarTemplateInputFromForm(selectedDar),
+                    status: activeSection === 'distribute' ? 'Approved — Ready for Distribution' : 'Obsolete Copy Recall Notice',
+                    details:
+                      activeSection === 'distribute'
+                        ? `มีผลบังคับใช้ (Effective Date): ${selectedDar.dccChecklist?.effectiveDate || 'ตามกำหนดระบบ'}`
+                        : `กรุณาส่งคืนสำเนาเอกสารฉบับเดิมให้ DCC เพื่อดำเนินการเรียกคืน/ทำลาย`
+                  }}
+                  currentUser={currentUser}
+                  lang={lang}
+                  compact
+                  onEmailDispatched={(info) => {
+                    onEmailSent?.({
+                      recipientCount: info.recipientCount,
+                      darNo: selectedDar.darNo,
+                      recipients: info.recipients,
+                      timestamp: info.timestamp,
+                      notifyUserIds: distEmailSelectedIds,
+                      darFormSnapshot: {
+                        ...selectedDar,
+                        notifyUserIds: distEmailSelectedIds,
+                        lastEmailSentAt: info.timestamp
+                      }
+                    });
+                  }}
+                />
+              )}
 
               {/* Distribute target matrix card selection lists */}
               <div className="space-y-3">
@@ -302,7 +374,11 @@ export default function DistributionAndRecall({
                                       <SignaturePad 
                                         lang={lang}
                                         translations={translations}
-                                        onSave={(img) => executeSignReceipt(dist.deptCode, img)}
+                                        savedProfileSignature={currentUser.signatureUrl}
+                                        onSave={(img) => {
+                                          onSaveUserSignature?.(img);
+                                          executeSignReceipt(dist.deptCode, img);
+                                        }}
                                       />
                                       <div className="text-right">
                                         <button 
@@ -315,13 +391,32 @@ export default function DistributionAndRecall({
                                     </div>
                                   </div>
                                 ) : (
-                                  <button
-                                    onClick={() => setActiveSignTargetDept(dist.deptCode)}
-                                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer"
-                                  >
-                                    <Signature className="w-3.5 h-3.5" />
-                                    {lang === 'TH' ? 'รับสำเนาและลงลายเซ็น' : 'Acknowledge Receipt'}
-                                  </button>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      onClick={() => {
+                                        if (currentUser.signatureUrl) {
+                                          executeSignReceipt(dist.deptCode, currentUser.signatureUrl);
+                                        } else {
+                                          setActiveSignTargetDept(dist.deptCode);
+                                        }
+                                      }}
+                                      className="px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer"
+                                    >
+                                      <Signature className="w-3.5 h-3.5" />
+                                      {lang === 'TH'
+                                        ? currentUser.signatureUrl ? 'ลงนามรับเอกสาร (อัตโนมัติ)' : 'รับสำเนาและลงลายเซ็น'
+                                        : 'Acknowledge Receipt'}
+                                    </button>
+                                    {currentUser.signatureUrl && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setActiveSignTargetDept(dist.deptCode)}
+                                        className="px-2 py-1.5 bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 rounded-lg text-[10px] font-semibold cursor-pointer"
+                                      >
+                                        {lang === 'TH' ? 'วาดใหม่' : 'Edit'}
+                                      </button>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             )
@@ -351,7 +446,11 @@ export default function DistributionAndRecall({
                                       <SignaturePad 
                                         lang={lang}
                                         translations={translations}
-                                        onSave={(img) => executeSignRecall(dist.deptCode, img)}
+                                        savedProfileSignature={currentUser.signatureUrl}
+                                        onSave={(img) => {
+                                          onSaveUserSignature?.(img);
+                                          executeSignRecall(dist.deptCode, img);
+                                        }}
                                       />
                                       <div className="text-right">
                                         <button 
@@ -364,13 +463,32 @@ export default function DistributionAndRecall({
                                     </div>
                                   </div>
                                 ) : (
-                                  <button
-                                    onClick={() => setActiveSignTargetDept(dist.deptCode)}
-                                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer"
-                                  >
-                                    <RotateCcw className="w-3.5 h-3.5" />
-                                    {lang === 'TH' ? 'ลงลายมือชื่อเรียกคืน' : 'Recall Copy'}
-                                  </button>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      onClick={() => {
+                                        if (currentUser.signatureUrl) {
+                                          executeSignRecall(dist.deptCode, currentUser.signatureUrl);
+                                        } else {
+                                          setActiveSignTargetDept(dist.deptCode);
+                                        }
+                                      }}
+                                      className="px-3 py-1.5 bg-sky-700 hover:bg-sky-800 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 transition-all cursor-pointer"
+                                    >
+                                      <RotateCcw className="w-3.5 h-3.5" />
+                                      {lang === 'TH'
+                                        ? currentUser.signatureUrl ? 'ลงนามเรียกคืน (อัตโนมัติ)' : 'ลงลายมือชื่อเรียกคืน'
+                                        : 'Recall Copy'}
+                                    </button>
+                                    {currentUser.signatureUrl && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setActiveSignTargetDept(dist.deptCode)}
+                                        className="px-2 py-1.5 bg-white hover:bg-sky-50 text-sky-700 border border-sky-200 rounded-lg text-[10px] font-semibold cursor-pointer"
+                                      >
+                                        {lang === 'TH' ? 'วาดใหม่' : 'Edit'}
+                                      </button>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             ) : (

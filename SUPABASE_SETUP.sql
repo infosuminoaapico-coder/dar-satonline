@@ -124,88 +124,15 @@ CREATE POLICY "Allow public write access" ON audits FOR INSERT WITH CHECK (true)
 INSERT INTO users (
     id, username, name, name_eng, name_th, name_jp, division, position, email, role, department, is_first_login, password
 ) VALUES 
--- 1. Department: QA/QC (Somchai.s - Approver/Dept Head)
-(
-    'sat0016', 
-    'SAT0016', 
-    'Somchai Saelim', 
-    'Somchai Saelim', 
-    'สมชาย แซ่ลิ้ม', 
-    'ソムチャイ・セーリム', 
-    'Quality Division', 
-    'QA Manager', 
-    'somchai.s@sumino-aapico.com', 
-    'Approver', 
-    'QA/QC', 
-    false, 
-    'SAT0016'
-),
--- 2. Department: Production (Wichai.p - General User)
-(
-    'sat0541', 
-    'SAT0541', 
-    'Wichai Phothong', 
-    'Wichai Phothong', 
-    'วิชัย โพธิ์ทอง', 
-    'ウィチャイ・ポートン', 
-    'Manufacturing Division', 
-    'Production Engineer', 
-    'wichai.p@sumino-aapico.com', 
-    'User', 
-    'Production', 
-    false, 
-    'SAT0541'
-),
--- 3. Department: PC&L (Yuto.k - Japanese Coordinator)
-(
-    'sat0822', 
-    'SAT0822', 
-    'Yuto Kobayashi', 
-    'Yuto Kobayashi', 
-    'ยูโตะ โคบายาชิ', 
-    '小林 優斗', 
-    'Logistics Division', 
-    'Japanese General Advisor', 
-    'yuto.k@sumino-aapico.com', 
-    'User', 
-    'PC&L', 
-    false, 
-    'SAT0822'
-),
--- 4. Department: QMS Central (Wiraya.s - Control Center DCC Officer)
-(
-    'sat0396', 
-    'SAT0396', 
-    'Wiraya Sawatdee', 
-    'Wiraya Sawatdee', 
-    'วิรยา สวัสดี', 
-    'ウィラヤー・サワッディー', 
-    'Quality Division', 
-    'DCC Specialist', 
-    'wiraya.s@sumino-aapico.com', 
-    'DCC', 
-    'QA/QC', 
-    false, 
-    'SAT0396'
-),
--- 5. Executive Board / Management (Keisuke.s - QMR Director)
-(
-    'sat0615', 
-    'SAT0615', 
-    'Keisuke Sato', 
-    'Keisuke Sato', 
-    'เคอิสุเกะ ซาโตะ', 
-    '佐藤 啓介', 
-    'Executive Board', 
-    'QMR / Managing Director', 
-    'keisuke.s@sumino-aapico.com', 
-    'QMR', 
-    'QA/QC', 
-    false, 
-    'SAT0615'
-);
+('sat0016', 'SAT0016', 'Mr.Akekarin Suthammaruk', 'Mr.Akekarin Suthammaruk', 'นายเอกรินทร์ สุธรรมรักษ์', NULL, 'QA/QC', 'Supervisor', 'akkerin.s@suminoaapico.com', 'Approver', 'QA/QC', true, 'SAT0016'),
+('sat0085', 'SAT0085', 'Mr.Ekkaphop Phetsuriya', 'Mr.Ekkaphop Phetsuriya', 'นายเอกภพ เพ็ชรสุริยา', NULL, 'Production', 'Assistant Manager', 'ekkaphop.p@suminoaapico.com', 'Approver', 'Production', true, 'SAT0085'),
+('sat0011', 'SAT0011', 'Miss Thitaporn Jareonwonsg', 'Miss Thitaporn Jareonwonsg', 'นางสาวฐิตาภรณ์ เจริญวงศ์', NULL, 'PC&L', 'Assistant Manager', 'thitaporn.j@suminoaapico.com', 'Approver', 'PC&L', true, 'SAT0011'),
+('sat0325', 'SAT0325', 'Miss Yenrudee Buaphorn', 'Miss Yenrudee Buaphorn', 'นางสาวเย็นฤดี บัวพร', NULL, 'QMS', 'Officer (DCC)', 'yenrude.b@suminoaapico.com', 'DCC', 'QMS', false, 'SAT0325'),
+('sat0615', 'SAT0492', 'Mr.Yoshiyuki konishi', 'Mr.Yoshiyuki konishi', 'นายโยชิยูคิ โคนิชิ', '小西 義幸', 'QMR', 'Plant Manager', 'konishi.y@suminoaapico.com', 'QMR', 'Management', false, 'SAT0492'),
+('sat0492', 'SAT0492', 'Mr.Takanori Nakazawa', 'Mr.Takanori Nakazawa', 'นายทากะโนริ นากาซาวะ', '中澤 孝典', 'Management', 'Plant Manager', 'nakazawa.t@suminoaapico.com', 'QMR', 'Management', true, 'SAT0492'),
+('sat0417', 'SAT0417', 'Mr.Kitthana Khoommoll', 'Mr.Kitthana Khoommoll', 'นายกิตติ์ธนา คำมูล', NULL, 'HR/GA', 'IT Officer/HR/GA', 'admin.it@suminoaapico.com', 'Admin', 'HR', false, 'SAT0417');
 
 -- Initial Audit Logs to populate the log files on table start
 INSERT INTO audits (id, timestamp, user_id, username, role, action, details, ip_address) VALUES
-('initial_log_1', '2026-05-27T01:10:00Z', 'sat0396', 'SAT0396', 'DCC', 'Database Setup', 'ระบบบริหารฐานข้อมูลเชื่อมต่อ Supabase สำเร็จ ติดตั้งแฟ้มพจนานุกรม ISO 9001/IATF 16949 ทะเบียนสิทธิ์', '127.0.0.1'),
-('initial_log_2', '2026-05-27T01:25:00Z', 'sat0541', 'SAT0541', 'User', 'Password Policy', 'วิชัย โพธิ์ทอง ปรับปรุงความคุ้มครองความปลอดภัยสิทธิ์การเข้าใช้งานเสร็จสิ้น', '127.0.0.1');
+('initial_log_1', '2026-05-27T01:10:00Z', 'sat0325', 'SAT0325', 'DCC', 'Database Setup', 'ระบบบริหารฐานข้อมูลเชื่อมต่อ Supabase สำเร็จ ติดตั้งทะเบียนพนักงานและอีเมลองค์กร 38 รายชื่อเรียบร้อย', '127.0.0.1'),
+('initial_log_2', '2026-05-27T01:25:00Z', 'sat0417', 'SAT0417', 'Admin', 'Password Policy', 'เปิดใช้งานระบบเข้าสู่ระบบด้วยอีเมลองค์กรและการแจ้งเตือนผู้เกี่ยวข้องเรียบร้อย', '127.0.0.1');

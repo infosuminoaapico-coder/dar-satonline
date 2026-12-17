@@ -149,6 +149,10 @@ export interface DARForm {
     date?: string;
   };
   
+  // Notification recipients (stakeholder IDs)
+  notifyUserIds?: string[];
+  lastEmailSentAt?: string;
+
   // Tracking & log
   printCount: number;
   version: number;

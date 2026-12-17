@@ -11,30 +11,43 @@ import {
   XCircle,
   ShieldCheck, 
   ChevronRight,
-  Sparkles
+  Sparkles,
+  Mail
 } from 'lucide-react';
 import { DARForm, User, DARStatus } from '../types/dar';
+import StakeholderEmailPicker from './StakeholderEmailPicker';
+import { EmailDispatchedPayload } from './DarFormView';
+import { recordAuditEvent } from '../services/firebaseService';
+import { buildDarTemplateInputFromForm } from '../utils/darTemplateImage';
+import { createUniqueId } from '../utils/uniqueId';
+import { isDarOwnedByUser } from '../utils/darOwnership';
 
 interface ApprovalHubProps {
   dars: DARForm[];
   currentUser: User;
+  allUsers: User[];
   onOpenDar: (dar: DARForm) => void;
   lang: 'TH' | 'JP' | 'EN';
   translations: any;
   onUpdateStatus: (darId: string, newStatus: DARStatus, comment?: string) => void;
+  onEmailSent?: (info: EmailDispatchedPayload) => Promise<void> | void;
 }
 
 export default function ApprovalHub({
   dars,
   currentUser,
+  allUsers,
   onOpenDar,
   lang,
   translations,
-  onUpdateStatus
+  onUpdateStatus,
+  onEmailSent
 }: ApprovalHubProps) {
   const t = translations[lang];
   const [commentText, setCommentText] = useState('');
   const [selectedDarForAction, setSelectedDarForAction] = useState<DARForm | null>(null);
+  const [emailPickerDarId, setEmailPickerDarId] = useState<string | null>(null);
+  const [emailSelectedIdsMap, setEmailSelectedIdsMap] = useState<Record<string, string[]>>({});
 
   // Filter queue depending on user role
   const getQueueForRole = () => {
@@ -50,7 +63,7 @@ export default function ApprovalHub({
         return dars.filter(d => d.status !== 'approved' && d.status !== 'draft' && d.status !== 'not_approved');
       default:
         // Regular user sees their own active requests (excluding finished ones like approved & not_approved)
-        return dars.filter(d => d.requestedBy?.userId === currentUser.id && d.status !== 'draft' && d.status !== 'approved' && d.status !== 'not_approved');
+        return dars.filter(d => isDarOwnedByUser(d, currentUser) && d.status !== 'draft' && d.status !== 'approved' && d.status !== 'not_approved');
     }
   };
 
@@ -76,7 +89,7 @@ export default function ApprovalHub({
     
     // Log Audit trail
     const auditLog = {
-      id: 'log_' + Date.now(),
+      id: createUniqueId('log'),
       timestamp: new Date().toISOString(),
       userId: currentUser.id,
       username: currentUser.username,
@@ -86,11 +99,7 @@ export default function ApprovalHub({
       ipAddress: '127.0.0.1'
     };
 
-    fetch('/api/audits', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(auditLog)
-    }).catch(err => console.error(err));
+    recordAuditEvent(auditLog).catch(err => console.error(err));
 
     setCommentText('');
     setSelectedDarForAction(null);
@@ -99,10 +108,10 @@ export default function ApprovalHub({
   return (
     <div className="space-y-6">
       {/* Page Header */}
-      <div className="flex justify-between items-center pb-4 border-b border-slate-100">
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-4 border-b border-sky-100">
         <div>
           <h2 className="text-xl font-bold text-slate-800 tracking-tight flex items-center gap-2">
-            <CheckSquare className="w-5 h-5 text-indigo-500" />
+            <CheckSquare className="w-5 h-5 text-sky-600" />
             {t.pendingApproval}
           </h2>
           <p className="text-xs text-slate-500">
@@ -111,6 +120,23 @@ export default function ApprovalHub({
               : `Workflow clearance queue for system permission: ${currentUser.role}`}
           </p>
         </div>
+
+        {currentUser.signatureUrl && (
+          <div className="flex items-center gap-2.5 bg-sky-50 border border-sky-200 px-3 py-1.5 rounded-xl">
+            <img
+              src={currentUser.signatureUrl}
+              alt="Saved Digital Signature"
+              className="h-7 max-w-[90px] object-contain bg-white border border-sky-200 rounded px-1"
+            />
+            <span className="text-[11px] font-bold text-sky-800">
+              {lang === 'TH'
+                ? 'จดจำลายเซ็นดิจิทัลแล้ว (ประทับอัตโนมัติเมื่ออนุมัติ)'
+                : lang === 'JP'
+                ? '電子署名を記憶済み (承認時に自動押印)'
+                : 'Saved signature auto-applied on approval'}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Workflow Path Indicators Visualizer */}
@@ -207,18 +233,53 @@ export default function ApprovalHub({
                   "{dar.documents[0]?.details || 'ไม่ได้ระบุเหตุผล'}"
                 </div>
 
-                <div className="flex justify-between items-center pt-2 border-t border-slate-100">
-                  <div className="flex gap-2">
+                <div className="flex flex-wrap justify-between items-center gap-3 pt-2 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       onClick={() => onOpenDar(dar)}
-                      className="px-3 py-1.5 bg-slate-900 text-white rounded-lg text-xs font-semibold hover:bg-slate-800 transition-colors cursor-pointer"
+                      className="px-3 py-1.5 bg-sky-700 text-white rounded-lg text-xs font-semibold hover:bg-sky-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      {lang === 'TH' ? 'เปิดตรวจสอบเอกสารฉบับเต็ม' : 'Review Doc Sheet'}
+                      {lang === 'TH' ? 'เปิดตรวจสอบเอกสารฉบับเต็ม' : lang === 'JP' ? '文書詳細を確認' : 'Review Doc Sheet'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (emailPickerDarId === dar.id) {
+                          setEmailPickerDarId(null);
+                          return;
+                        }
+                        if (!emailSelectedIdsMap[dar.id]) {
+                          const preselected = new Set<string>(dar.notifyUserIds || []);
+                          if (dar.requestedBy?.userId && allUsers.some((u) => u.id === dar.requestedBy.userId)) {
+                            preselected.add(dar.requestedBy.userId);
+                          }
+                          setEmailSelectedIdsMap((prev) => ({
+                            ...prev,
+                            [dar.id]: Array.from(preselected)
+                          }));
+                        }
+                        setEmailPickerDarId(dar.id);
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                        emailPickerDarId === dar.id
+                          ? 'bg-sky-600 text-white border-sky-600'
+                          : 'bg-sky-50 text-sky-700 hover:bg-sky-100 border-sky-200'
+                      }`}
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>
+                        {lang === 'TH'
+                          ? 'แจ้งเตือนเมล์ผู้เกี่ยวข้อง'
+                          : lang === 'JP'
+                          ? 'メール通知'
+                          : 'Email Notify'}
+                      </span>
                     </button>
                     
                     {/* Inline rapid approval helpers for Admin, Approver, DCC, QMR */}
                     {selectedDarForAction?.id === dar.id ? (
-                      <div className="flex items-center gap-2 animate-fade-in">
+                      <div className="flex flex-wrap items-center gap-2 animate-fade-in">
                         <input
                           type="text"
                           placeholder={lang === 'TH' ? 'ระบุข้อคิดเห็นของคุณก่อนตัดสินใจ...' : 'Write comment details...'}
@@ -228,19 +289,19 @@ export default function ApprovalHub({
                         />
                         <button
                           onClick={() => handleAction(dar.id, 'approve')}
-                          className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded cursor-pointer"
+                          className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded cursor-pointer whitespace-nowrap"
                         >
                           {lang === 'TH' ? 'อนุมัติผ่าน' : 'Confirm OK'}
                         </button>
                         <button
                           onClick={() => handleAction(dar.id, 'reject')}
-                          className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded cursor-pointer"
+                          className="px-3 py-1 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded cursor-pointer whitespace-nowrap"
                         >
                           {lang === 'TH' ? 'ส่งคืนแก้ไข' : 'Reject'}
                         </button>
                         <button
                           onClick={() => setSelectedDarForAction(null)}
-                          className="text-xs text-slate-400 hover:text-slate-600 font-bold"
+                          className="text-xs text-slate-400 hover:text-slate-600 font-bold cursor-pointer"
                         >
                           [ยกเลิก]
                         </button>
@@ -248,7 +309,7 @@ export default function ApprovalHub({
                     ) : (
                       <button
                         onClick={() => setSelectedDarForAction(dar)}
-                        className="px-3 py-1.5 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg text-xs font-semibold border border-indigo-200 transition-colors cursor-pointer"
+                        className="px-3 py-1.5 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 rounded-lg text-xs font-semibold border border-indigo-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                       >
                         {lang === 'TH' ? 'ลงมติพิจารณาด่วน (Approve / Reject)' : 'Fast Decision Action'}
                       </button>
@@ -259,6 +320,36 @@ export default function ApprovalHub({
                     ISO Document Code: WI-QMS-01
                   </span>
                 </div>
+
+                {emailPickerDarId === dar.id && (
+                  <div className="pt-2">
+                    <StakeholderEmailPicker
+                      allUsers={allUsers}
+                      selectedUserIds={emailSelectedIdsMap[dar.id] || []}
+                      onChangeSelected={(ids) =>
+                        setEmailSelectedIdsMap((prev) => ({ ...prev, [dar.id]: ids }))
+                      }
+                      darContext={buildDarTemplateInputFromForm(dar)}
+                      currentUser={currentUser}
+                      lang={lang}
+                      compact
+                      onEmailDispatched={(info) => {
+                        onEmailSent?.({
+                          recipientCount: info.recipientCount,
+                          darNo: dar.darNo,
+                          recipients: info.recipients,
+                          timestamp: info.timestamp,
+                          notifyUserIds: emailSelectedIdsMap[dar.id] || dar.notifyUserIds || [],
+                          darFormSnapshot: {
+                            ...dar,
+                            notifyUserIds: emailSelectedIdsMap[dar.id] || dar.notifyUserIds || [],
+                            lastEmailSentAt: info.timestamp
+                          }
+                        });
+                      }}
+                    />
+                  </div>
+                )}
               </div>
             ))}
           </div>

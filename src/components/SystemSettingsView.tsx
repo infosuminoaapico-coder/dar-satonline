@@ -14,6 +14,9 @@ import {
   Unlock
 } from 'lucide-react';
 import { User } from '../types/dar';
+import { auth } from '../firebase';
+import { recordAuditEvent } from '../services/firebaseService';
+import { createUniqueId } from '../utils/uniqueId';
 
 interface SystemSettingsViewProps {
   currentUser: User;
@@ -39,20 +42,15 @@ export default function SystemSettingsView({
       setSentMailAlert(null);
     }, 4000);
 
-    // Append audit log
-    fetch('/api/audits', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        id: 'log_' + Date.now(),
-        timestamp: new Date().toISOString(),
-        userId: currentUser.id,
-        username: currentUser.username,
-        role: currentUser.role,
-        action: 'Trigger Simulated Email Notification',
-        details: `ส่งอีเมลแจ้งเตือนแม่แบบระบบ [${activeMailTemplate.toUpperCase()}] ผ่าน SMTP: ${smtpServer}:${smtpPort}`,
-        ipAddress: '127.0.0.1'
-      })
+    recordAuditEvent({
+      id: createUniqueId('log'),
+      timestamp: new Date().toISOString(),
+      userId: currentUser.id,
+      username: currentUser.username,
+      role: currentUser.role,
+      action: 'Trigger Simulated Email Notification',
+      details: `ส่งอีเมลแจ้งเตือนแม่แบบระบบ [${activeMailTemplate.toUpperCase()}] ผ่าน SMTP: ${smtpServer}:${smtpPort}`,
+      ipAddress: '127.0.0.1'
     }).catch(err => console.error(err));
   };
 
@@ -256,7 +254,9 @@ export default function SystemSettingsView({
               <div>Node Engine:</div>
               <div className="text-slate-900">ES Module</div>
               <div>Storage engine:</div>
-              <div className="text-slate-900 font-bold">JSON Data Local</div>
+              <div className="text-slate-900 font-bold">
+                {auth.currentUser ? 'Firebase Firestore' : 'Firebase + Local Sync'}
+              </div>
             </div>
           </div>
         </div>

@@ -6,7 +6,7 @@ import { DARForm, User, AuditTrail, PrintLog, DARStatus, DistributionRow } from 
 // Import components
 import Sidebar from './components/Sidebar';
 import DashboardView from './components/DashboardView';
-import DarFormView from './components/DarFormView';
+import DarFormView, { EmailDispatchedPayload } from './components/DarFormView';
 import ApprovalHub from './components/ApprovalHub';
 import DistributionAndRecall from './components/DistributionAndRecall';
 import ReportAndAuditView from './components/ReportAndAuditView';
@@ -19,7 +19,32 @@ import MyRequestsView from './components/MyRequestsView';
 import ProfileView from './components/ProfileView';
 import RoleManagementView from './components/RoleManagementView';
 
-import { Menu, X, Landmark, ShieldCheck, User as UserIcon, LogOut } from 'lucide-react';
+import { Menu, X, Landmark, ShieldCheck, User as UserIcon, LogOut, Cloud, UploadCloud } from 'lucide-react';
+import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
+import { auth, googleProvider } from './firebase';
+import {
+  syncAuthenticatedUserProfile,
+  loadDirectoryWithFirebaseUsers,
+  subscribeToDars,
+  saveDarToFirestore,
+  saveDarEmailDispatchToFirestore,
+  updateDarStatusInFirestore,
+  updateDarDistributionsInFirestore,
+  saveUserProfileToFirestore,
+  loadAuditLogsFromFirestore,
+  loadPrintLogsFromFirestore,
+  recordAuditEvent,
+  seedSampleDarsToFirestore,
+  isBootstrapAdminEmail,
+  isWorkflowRole
+} from './services/firebaseService';
+import {
+  sanitizeAndHydrateUsers,
+  hydrateUserWithRememberedSignature,
+  saveRememberedSignature,
+} from './utils/signatureStorage';
+import { createUniqueId, ensureUniqueItemIds } from './utils/uniqueId';
+import { getVisibleDarsForUser } from './utils/darOwnership';
 
 export default function App() {
   // Global States
@@ -28,20 +53,23 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Authentication & session flow states
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [isSeedingFirebase, setIsSeedingFirebase] = useState<boolean>(false);
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => {
-    // Session persistent to avoid reloading hassle, default is true so preview works out of the box
     return localStorage.getItem('sumino_is_logged_in') !== 'false';
   });
 
   // DB States
-  const [allUsers, setAllUsers] = useState<User[]>(MOCK_USERS);
-  const [currentUser, setCurrentUser] = useState<User>(MOCK_USERS[0]); // Default to somchai.s 
+  const [allUsers, setAllUsers] = useState<User[]>(() => sanitizeAndHydrateUsers(MOCK_USERS));
+  const [currentUser, setCurrentUser] = useState<User>(() => hydrateUserWithRememberedSignature(MOCK_USERS[0]));
   const [dars, setDars] = useState<DARForm[]>(INITIAL_DARS);
   const [audits, setAudits] = useState<AuditTrail[]>(INITIAL_AUDITS);
   const [prints, setPrints] = useState<PrintLog[]>(INITIAL_PRINTS);
   
   // Selected active loaded DAR
   const [activeDarForForm, setActiveDarForForm] = useState<DARForm | null>(null);
+  const [deepLinkHandled, setDeepLinkHandled] = useState<boolean>(false);
 
   // UI Toast state
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
@@ -53,76 +81,220 @@ export default function App() {
     }, 4500);
   };
 
-  // Fetch data on init from Express API
+  // Support deep links from email notifications (e.g. ?tab=approval&darNo=DAR-2025-001)
   useEffect(() => {
+    if (!authReady || !isLoggedIn || deepLinkHandled) return;
+    const params = new URLSearchParams(window.location.search);
+    const targetTab = params.get('tab');
+    const targetDarNo = params.get('darNo');
+
+    if (!targetTab && !targetDarNo) {
+      setDeepLinkHandled(true);
+      return;
+    }
+
+    const matchedDar = targetDarNo
+      ? dars.find((d) => d.darNo.toLowerCase() === targetDarNo.trim().toLowerCase() || d.id === targetDarNo.trim())
+      : undefined;
+
+    if (targetDarNo && dars.length === 0) {
+      return;
+    }
+
+    if (matchedDar) {
+      setActiveDarForForm(matchedDar);
+    }
+
+    const validTabs = [
+      'dashboard',
+      'dar_form',
+      'my_requests',
+      'approval',
+      'distribution',
+      'recall',
+      'reports',
+      'audit_logs',
+      'users',
+      'profile',
+      'roles',
+      'settings'
+    ];
+    if (targetTab && validTabs.includes(targetTab)) {
+      setTab(targetTab);
+    } else if (matchedDar) {
+      setTab('dar_form');
+    }
+
+    setDeepLinkHandled(true);
+  }, [authReady, isLoggedIn, deepLinkHandled, dars]);
+
+  // 1. Firebase Auth State Gate
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      setFirebaseUser(fbUser);
+      if (fbUser) {
+        try {
+          const syncedUser = await syncAuthenticatedUserProfile(fbUser);
+          setCurrentUser(syncedUser);
+          setIsLoggedIn(true);
+          localStorage.setItem('sumino_active_user', syncedUser.id);
+          localStorage.setItem('sumino_is_logged_in', 'true');
+
+          const isAdminAccount = isBootstrapAdminEmail(fbUser.email) || syncedUser.role === 'Admin';
+          const [dirUsers, fbAudits, fbPrints] = await Promise.all([
+            loadDirectoryWithFirebaseUsers(isAdminAccount),
+            loadAuditLogsFromFirestore(fbUser.uid, syncedUser.role, isAdminAccount),
+            loadPrintLogsFromFirestore(fbUser.uid, syncedUser.role, isAdminAccount)
+          ]);
+          setAllUsers(dirUsers);
+          setAudits(ensureUniqueItemIds(fbAudits));
+          setPrints(ensureUniqueItemIds(fbPrints));
+        } catch (err) {
+          console.error('Firebase initial sync error:', err);
+        }
+      }
+      setAuthReady(true);
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // 2. Live Firestore Subscription when Firebase Auth is active, else Express fallback
+  useEffect(() => {
+    if (!authReady) return;
+
+    if (firebaseUser) {
+      const isAdminAccount = isBootstrapAdminEmail(firebaseUser.email) || currentUser.role === 'Admin';
+      const unsubscribeDars = subscribeToDars(
+        firebaseUser.uid,
+        currentUser.role,
+        isAdminAccount,
+        (liveDars) => {
+          setDars(ensureUniqueItemIds(liveDars));
+        }
+      );
+      return () => unsubscribeDars();
+    }
+
+    // Fallback when using local corporate email session without Firebase Auth popup
     fetch('/api/users')
       .then(res => res.ok ? res.json() : MOCK_USERS)
       .then(data => {
-        setAllUsers(data);
-        // Bind to active local storage role memory if set
+        const cleanUsers = sanitizeAndHydrateUsers(Array.isArray(data) ? data : MOCK_USERS);
+        setAllUsers(cleanUsers);
         const saved = localStorage.getItem('sumino_active_user');
         if (saved) {
-          const found = data.find((u: User) => u.id === saved);
-          if (found) setCurrentUser(found);
+          const found = cleanUsers.find((u: User) => u.id === saved);
+          if (found) setCurrentUser(hydrateUserWithRememberedSignature(found));
         } else {
-          // Defaults to findingWiraya (DCC) or somchai
-          const def = data.find((x: User) => x.id === 'sat0396') || data[0] || MOCK_USERS[0];
-          setCurrentUser(def);
+          const def = cleanUsers.find((x: User) => x.id === 'sat0325') || cleanUsers[0] || MOCK_USERS[0];
+          setCurrentUser(hydrateUserWithRememberedSignature(def));
         }
       })
-      .catch(() => {
-        setAllUsers(MOCK_USERS);
-      });
+      .catch(() => setAllUsers(sanitizeAndHydrateUsers(MOCK_USERS)));
 
     fetch('/api/dars')
       .then(res => res.ok ? res.json() : INITIAL_DARS)
-      .then(data => setDars(data))
+      .then(data => setDars(ensureUniqueItemIds(Array.isArray(data) ? data : INITIAL_DARS)))
       .catch(() => setDars(INITIAL_DARS));
 
     fetch('/api/audits')
       .then(res => res.ok ? res.json() : INITIAL_AUDITS)
-      .then(data => setAudits(data))
+      .then(data => setAudits(ensureUniqueItemIds(Array.isArray(data) ? data : INITIAL_AUDITS)))
       .catch(() => setAudits(INITIAL_AUDITS));
 
     fetch('/api/prints')
       .then(res => res.ok ? res.json() : INITIAL_PRINTS)
-      .then(data => setPrints(data))
+      .then(data => setPrints(ensureUniqueItemIds(Array.isArray(data) ? data : INITIAL_PRINTS)))
       .catch(() => setPrints(INITIAL_PRINTS));
-  }, []);
+  }, [authReady, firebaseUser, currentUser.role]);
+
+  // Connect Firebase Auth directly from top navbar
+  const handleConnectFirebase = async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+      triggerToast(
+        lang === 'TH' ? 'เชื่อมต่อ Firebase Cloud Firestore สำเร็จแล้ว' : 'Firebase Cloud Firestore 連携が完了しました',
+        'success'
+      );
+    } catch (err: any) {
+      triggerToast(err?.message || 'Firebase Auth failed', 'error');
+    }
+  };
+
+  // Explicit user-triggered sample seed to Firestore (never runs on mount)
+  const handleSeedSampleDars = async () => {
+    if (!firebaseUser) return;
+    setIsSeedingFirebase(true);
+    try {
+      const count = await seedSampleDarsToFirestore(INITIAL_DARS, firebaseUser.uid);
+      triggerToast(
+        lang === 'TH'
+          ? `นำเข้าข้อมูลตัวอย่าง ${count} รายการขึ้น Cloud Firestore สำเร็จแล้ว`
+          : `サンプルDARデータ ${count}件をCloud Firestoreへ同期しました`,
+        'success'
+      );
+    } catch (err: any) {
+      triggerToast(err?.message || 'Seed failed', 'error');
+    } finally {
+      setIsSeedingFirebase(false);
+    }
+  };
 
   // Update active user memory
   const handleSetCurrentUser = (u: User) => {
-    setCurrentUser(u);
-    localStorage.setItem('sumino_active_user', u.id);
+    const hydrated = hydrateUserWithRememberedSignature(u);
+    setCurrentUser(hydrated);
+    localStorage.setItem('sumino_active_user', hydrated.id);
     localStorage.setItem('sumino_is_logged_in', 'true');
-    triggerToast(lang === 'TH' ? `สลับขอบเขตผู้ถือสิทธิ์เป็นคุณ ${u.nameTh || u.name}` : `Swapped active role identity to @${u.username}`, 'info');
+    triggerToast(lang === 'TH' ? `สลับขอบเขตผู้ถือสิทธิ์เป็นคุณ ${hydrated.nameTh || hydrated.name}` : `Swapped active role identity to @${hydrated.username}`, 'info');
   };
 
   const handleLoginSuccess = (u: User) => {
-    setCurrentUser(u);
+    const hydrated = hydrateUserWithRememberedSignature(u);
+    setCurrentUser(hydrated);
     setIsLoggedIn(true);
-    localStorage.setItem('sumino_active_user', u.id);
+    localStorage.setItem('sumino_active_user', hydrated.id);
     localStorage.setItem('sumino_is_logged_in', 'true');
     setTab('dashboard');
-    triggerToast(lang === 'TH' ? `ลงชื่อเข้าใช้งานสำเร็จ คุณ ${u.nameTh || u.name}` : `Successfully logged in as ${u.nameEng || u.username}`, 'success');
+    triggerToast(lang === 'TH' ? `ลงชื่อเข้าใช้งานสำเร็จ คุณ ${hydrated.nameTh || hydrated.name}` : `Successfully logged in as ${hydrated.nameEng || hydrated.username}`, 'success');
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    if (auth.currentUser) {
+      try {
+        await signOut(auth);
+      } catch (err) {
+        console.error('Sign out error:', err);
+      }
+    }
     setIsLoggedIn(false);
     localStorage.setItem('sumino_is_logged_in', 'false');
     triggerToast(lang === 'TH' ? 'ออกจากระบบสำหรับผู้ใช้งานเรียบร้อย' : 'Signed out from session console.', 'info');
   };
 
   // Save/Update DAR entry
-  const handleSaveDar = (updatedForm: DARForm) => {
-    fetch('/api/dars', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updatedForm)
-    })
-      .then(res => res.json())
-      .then((resData) => {
-        // Optimistic refresh
+  const handleSaveDar = async (updatedForm: DARForm) => {
+    try {
+      if (firebaseUser) {
+        await saveDarToFirestore(updatedForm, firebaseUser.uid, {
+          action: updatedForm.draft ? 'Save DAR Draft' : 'Submit DAR Flow',
+          toStatus: updatedForm.status,
+          comment: updatedForm.documents?.[0]?.details || ''
+        });
+        const isAdminAccount = isBootstrapAdminEmail(firebaseUser.email) || currentUser.role === 'Admin';
+        const fbAudits = await loadAuditLogsFromFirestore(firebaseUser.uid, currentUser.role, isAdminAccount);
+        setAudits(ensureUniqueItemIds(fbAudits));
+      }
+
+      // Mirror to local/Express REST store
+      await fetch('/api/dars', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatedForm)
+      }).catch(() => {});
+
+      if (!firebaseUser) {
         setDars(prev => {
           const idx = prev.findIndex(x => x.id === updatedForm.id);
           if (idx !== -1) {
@@ -132,24 +304,31 @@ export default function App() {
           }
           return [updatedForm, ...prev];
         });
-        
-        // Re-query database audits
-        return fetch('/api/audits');
-      })
-      .then(res => res.ok ? res.json() : audits)
-      .then(data => setAudits(data))
-      .then(() => {
-        triggerToast(lang === 'TH' ? 'บันทึกคำขอรับดำเนินการ DAR ลงฐานหลักสำเร็จ!' : 'DAR document action request saved successfully!', 'success');
-        setTab('dashboard');
-      })
-      .catch(err => {
-        console.error(err);
-        triggerToast('Operation failed', 'error');
-      });
+        fetch('/api/audits')
+          .then(res => res.ok ? res.json() : audits)
+          .then(data => setAudits(ensureUniqueItemIds(Array.isArray(data) ? data : audits)))
+          .catch(() => {});
+      }
+
+      triggerToast(
+        firebaseUser
+          ? (lang === 'TH'
+              ? `บันทึกคำขอ ${updatedForm.darNo} ลงฐานข้อมูล Firebase Cloud Firestore ทันทีแล้ว!`
+              : `${updatedForm.darNo} を Firebase Cloud Firestore に保存しました！`)
+          : (lang === 'TH'
+              ? `บันทึกคำขอ ${updatedForm.darNo} แล้ว (กด "เชื่อมต่อ Firebase" มุมขวาบนเพื่อซิงค์ Cloud)`
+              : `${updatedForm.darNo} を保存しました（クラウド同期にはFirebase接続が必要です）`),
+        'success'
+      );
+      setTab('dashboard');
+    } catch (err) {
+      console.error(err);
+      triggerToast(lang === 'TH' ? 'บันทึกลงฐานข้อมูลไม่สำเร็จ กรุณาลองใหม่' : 'Operation failed', 'error');
+    }
   };
 
   // Workflow Action state modifier (DCC approvals / QMR approvals / Department reviews)
-  const handleUpdateDarStatus = (darId: string, newStatus: DARStatus, comment?: string) => {
+  const handleUpdateDarStatus = async (darId: string, newStatus: DARStatus, comment?: string) => {
     const originalDar = dars.find(d => d.id === darId);
     if (!originalDar) return;
 
@@ -239,7 +418,7 @@ export default function App() {
 
     // Prepare API audit trace log object
     const auditRecord: AuditTrail = {
-      id: 'log_' + Date.now(),
+      id: createUniqueId('log'),
       timestamp: new Date().toISOString(),
       userId: currentUser.id,
       username: currentUser.username,
@@ -249,34 +428,40 @@ export default function App() {
       ipAddress: '127.0.0.1'
     };
 
-    fetch('/api/dars', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updated)
-    })
-      .then(() => {
+    try {
+      if (firebaseUser) {
+        await updateDarStatusInFirestore(updated, firebaseUser.uid, originalDar.status, comment);
+        await recordAuditEvent(auditRecord);
+        const isAdminAccount = isBootstrapAdminEmail(firebaseUser.email) || currentUser.role === 'Admin';
+        const fbAudits = await loadAuditLogsFromFirestore(firebaseUser.uid, currentUser.role, isAdminAccount);
+        setAudits(ensureUniqueItemIds(fbAudits));
+      } else {
         setDars(prev => prev.map(x => x.id === darId ? updated : x));
-        return fetch('/api/audits', {
+        await fetch('/api/audits', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(auditRecord)
         });
-      })
-      .then(() => fetch('/api/audits'))
-      .then(res => res.ok ? res.json() : audits)
-      .then(data => setAudits(data))
-      .then(() => {
-        triggerToast(lang === 'TH' ? 'ประมวลผลอนุมัติและปรับสถานะขั้นตอนเรียบร้อย!' : 'Workflow state finalized.', 'success');
-        setTab('dashboard');
-      })
-      .catch(err => {
-        console.error(err);
-        triggerToast('Failed to update status', 'error');
-      });
+        const res = await fetch('/api/audits');
+        if (res.ok) setAudits(ensureUniqueItemIds(await res.json()));
+      }
+
+      fetch('/api/dars', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated)
+      }).catch(() => {});
+
+      triggerToast(lang === 'TH' ? 'ประมวลผลอนุมัติและปรับสถานะขั้นตอนเรียบร้อย!' : 'Workflow state finalized.', 'success');
+      setTab('dashboard');
+    } catch (err) {
+      console.error(err);
+      triggerToast('Failed to update status', 'error');
+    }
   };
 
   // Distribution changes
-  const handleUpdateDistribution = (darId: string, updatedRows: DistributionRow[]) => {
+  const handleUpdateDistribution = async (darId: string, updatedRows: DistributionRow[]) => {
     const parentDar = dars.find(d => d.id === darId);
     if (!parentDar) return;
 
@@ -292,7 +477,7 @@ export default function App() {
 
     if (isCompletedNow) {
       auditLogObj = {
-        id: 'log_' + Date.now(),
+        id: createUniqueId('log'),
         timestamp: new Date().toISOString(),
         userId: currentUser.id,
         username: currentUser.username,
@@ -303,7 +488,7 @@ export default function App() {
       };
     } else if (isRecalledNow) {
       auditLogObj = {
-        id: 'log_' + Date.now(),
+        id: createUniqueId('log'),
         timestamp: new Date().toISOString(),
         userId: currentUser.id,
         username: currentUser.username,
@@ -314,43 +499,155 @@ export default function App() {
       };
     }
 
-    fetch('/api/dars', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updated)
-    })
-      .then(() => {
+    try {
+      if (firebaseUser) {
+        await updateDarDistributionsInFirestore(parentDar, updatedRows, firebaseUser.uid);
+        if (auditLogObj) {
+          await recordAuditEvent(auditLogObj);
+        }
+        const isAdminAccount = isBootstrapAdminEmail(firebaseUser.email) || currentUser.role === 'Admin';
+        const fbAudits = await loadAuditLogsFromFirestore(firebaseUser.uid, currentUser.role, isAdminAccount);
+        setAudits(ensureUniqueItemIds(fbAudits));
+      } else {
         setDars(prev => prev.map(x => x.id === darId ? updated : x));
         if (auditLogObj) {
-          return fetch('/api/audits', {
+          await fetch('/api/audits', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(auditLogObj)
           });
         }
-      })
-      .then(() => fetch('/api/audits'))
-      .then(res => res.ok ? res.json() : audits)
-      .then(data => setAudits(data))
-      .then(() => {
-        triggerToast(lang === 'TH' ? 'บันทึกประวัติการแจกจ่าย/เรียกคืนสำเนาลงฐานระบบเรียบร้อย!' : 'Receipt signed and recorded.', 'success');
-      })
-      .catch(err => console.error(err));
+        const res = await fetch('/api/audits');
+        if (res.ok) setAudits(ensureUniqueItemIds(await res.json()));
+      }
+
+      fetch('/api/dars', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated)
+      }).catch(() => {});
+
+      triggerToast(lang === 'TH' ? 'บันทึกประวัติการแจกจ่าย/เรียกคืนสำเนาลงฐานระบบเรียบร้อย!' : 'Receipt signed and recorded.', 'success');
+    } catch (err) {
+      console.error(err);
+    }
   };
 
   // User management update
-  const handleUpdateUser = (updatedUser: User) => {
-    const updatedUsers = allUsers.map(u => u.id === updatedUser.id ? updatedUser : u);
+  const handleUpdateUser = async (updatedUser: User) => {
+    if (updatedUser.signatureUrl) {
+      saveRememberedSignature(updatedUser, updatedUser.signatureUrl);
+    }
+    const hydratedUpdated = hydrateUserWithRememberedSignature(updatedUser);
+    const updatedUsers = sanitizeAndHydrateUsers(
+      allUsers.map(u => u.id === hydratedUpdated.id ? hydratedUpdated : u)
+    );
     setAllUsers(updatedUsers);
-    if (updatedUser.id === currentUser.id) {
-      setCurrentUser(updatedUser);
+    if (hydratedUpdated.id === currentUser.id) {
+      setCurrentUser(hydratedUpdated);
+    }
+    if (firebaseUser) {
+      try {
+        await saveUserProfileToFirestore(hydratedUpdated);
+      } catch (err) {
+        console.error('Failed to sync user to Firestore:', err);
+      }
     }
     fetch('/api/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(updatedUser)
+      body: JSON.stringify(hydratedUpdated)
     }).catch(err => console.error(err));
-    triggerToast(lang === 'TH' ? 'ปรับปรุงทะเบียนรายชื่อลง Database สำเร็จแล้ว' : 'User updated.', 'success');
+    triggerToast(lang === 'TH' ? 'ปรับปรุงทะเบียนรายชื่อและบันทึกลายเซ็นลงฐานข้อมูลสำเร็จแล้ว' : 'User updated.', 'success');
+  };
+
+  const handleSaveUserSignature = (dataUrl: string) => {
+    if (!dataUrl) return;
+    handleUpdateUser({
+      ...currentUser,
+      signatureUrl: dataUrl
+    });
+  };
+
+  const handleEmailDispatched = async (info: EmailDispatchedPayload) => {
+    const sentTimestamp = info.timestamp || new Date().toISOString();
+    const darSnapshot = info.darFormSnapshot;
+
+    // Immediately update local/Express DAR state so registration history reflects email send immediately
+    if (darSnapshot) {
+      const updatedSnapshot: DARForm = {
+        ...darSnapshot,
+        notifyUserIds: info.notifyUserIds || darSnapshot.notifyUserIds || [],
+        lastEmailSentAt: sentTimestamp
+      };
+      setDars(prev => {
+        const idx = prev.findIndex(x => x.id === updatedSnapshot.id);
+        if (idx !== -1) {
+          const copy = [...prev];
+          copy[idx] = updatedSnapshot;
+          return copy;
+        }
+        return [updatedSnapshot, ...prev];
+      });
+      if (activeDarForForm && activeDarForForm.id === updatedSnapshot.id) {
+        setActiveDarForForm(updatedSnapshot);
+      }
+      fetch('/api/dars', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updatedSnapshot)
+      }).catch(() => {});
+    }
+
+    let savedToFirebase = false;
+    if (firebaseUser) {
+      const isAdminAccount = isBootstrapAdminEmail(firebaseUser.email) || currentUser.role === 'Admin';
+      const isWorkflowActor = isAdminAccount || isWorkflowRole(currentUser.role);
+
+      if (darSnapshot) {
+        savedToFirebase = await saveDarEmailDispatchToFirestore({
+          dar: darSnapshot,
+          notifyUserIds: info.notifyUserIds || darSnapshot.notifyUserIds || [],
+          lastEmailSentAt: sentTimestamp,
+          recipients: info.recipients || [],
+          senderEmail: currentUser.email,
+          actorUid: firebaseUser.uid,
+          isAdminUser: isAdminAccount,
+          isWorkflowUser: isWorkflowActor
+        });
+      }
+
+      const emailAudit: AuditTrail = {
+        id: createUniqueId('log'),
+        timestamp: sentTimestamp,
+        userId: currentUser.id,
+        username: currentUser.username,
+        role: currentUser.role,
+        action: 'Send Stakeholder Email',
+        details: `[${info.darNo}] ส่งจาก ${currentUser.email} ถึง ${info.recipientCount} อีเมล${info.recipients?.length ? ` (${info.recipients.join(', ')})` : ''}`,
+        ipAddress: '127.0.0.1'
+      };
+      try {
+        await recordAuditEvent(emailAudit);
+        const fbAudits = await loadAuditLogsFromFirestore(firebaseUser.uid, currentUser.role, isAdminAccount);
+        setAudits(ensureUniqueItemIds(fbAudits));
+        savedToFirebase = true;
+      } catch (err) {
+        console.error(err);
+      }
+    } else {
+      fetch('/api/audits')
+        .then(res => res.ok ? res.json() : audits)
+        .then(data => setAudits(ensureUniqueItemIds(Array.isArray(data) ? data : audits)))
+        .catch(err => console.error(err));
+    }
+
+    triggerToast(
+      lang === 'TH'
+        ? `ส่งอีเมล์จาก ${currentUser.email} (${info.recipientCount} อีเมล)${savedToFirebase ? ' และบันทึกลง Firebase ทันทีแล้ว' : ' สำเร็จแล้ว'}`
+        : `${info.darNo} メール通知を送信しました (${info.recipientCount}件)${savedToFirebase ? '・Firebase保存完了' : ''}`,
+      'success'
+    );
   };
 
   // Open DAR pre-loaded into Form Screen
@@ -365,8 +662,18 @@ export default function App() {
     setTab('dar_form');
   };
 
+  const isUserOnlyScope = currentUser.role === 'User';
+  const scopedDars = getVisibleDarsForUser(dars, currentUser);
+  const scopedDarIds = new Set(scopedDars.map((d) => d.id));
+  const scopedAudits = isUserOnlyScope
+    ? audits.filter((a) => a.userId === currentUser.id || a.username === currentUser.username)
+    : audits;
+  const scopedPrints = isUserOnlyScope
+    ? prints.filter((p) => scopedDarIds.has(p.darId))
+    : prints;
+
   // Active pending queue counter for current role
-  const pendingQueueCount = dars.filter(d => {
+  const pendingQueueCount = scopedDars.filter(d => {
     if (d.status === 'pending_approval' && currentUser.role === 'Approver') return true;
     if (d.status === 'pending_dcc' && currentUser.role === 'DCC') return true;
     if (d.status === 'pending_qmr' && currentUser.role === 'QMR') return true;
@@ -378,12 +685,12 @@ export default function App() {
       case 'dashboard':
         return (
           <DashboardView 
-            dars={dars} 
+            dars={scopedDars} 
             currentUser={currentUser} 
             setTab={setTab} 
             lang={lang} 
             translations={translations}
-            audits={audits}
+            audits={scopedAudits}
             onOpenDar={handleOpenDarInForm}
           />
         );
@@ -397,12 +704,14 @@ export default function App() {
             currentUser={currentUser}
             allUsers={allUsers}
             setTab={setTab}
+            onEmailDispatched={handleEmailDispatched}
+            onSaveUserSignature={handleSaveUserSignature}
           />
         );
       case 'my_requests':
         return (
           <MyRequestsView 
-            dars={dars}
+            dars={scopedDars}
             currentUser={currentUser}
             onOpenDar={handleOpenDarInForm}
             lang={lang}
@@ -430,45 +739,52 @@ export default function App() {
       case 'approval':
         return (
           <ApprovalHub 
-            dars={dars} 
+            dars={scopedDars} 
             currentUser={currentUser} 
+            allUsers={allUsers}
             onOpenDar={handleOpenDarInForm} 
             lang={lang} 
             translations={translations}
             onUpdateStatus={handleUpdateDarStatus}
+            onEmailSent={handleEmailDispatched}
           />
         );
       case 'distribution':
       case 'recall':
         return (
           <DistributionAndRecall 
-            dars={dars} 
+            dars={scopedDars} 
             currentUser={currentUser} 
+            allUsers={allUsers}
             lang={lang} 
             translations={translations}
             onUpdateDistribution={handleUpdateDistribution}
+            onEmailSent={handleEmailDispatched}
+            onSaveUserSignature={handleSaveUserSignature}
           />
         );
       case 'reports':
         return (
           <ReportAndAuditView 
-            dars={dars} 
-            audits={audits} 
-            prints={prints} 
+            dars={scopedDars} 
+            audits={scopedAudits} 
+            prints={scopedPrints} 
             lang={lang} 
             translations={translations}
             activeReportType="reports"
+            onOpenDar={handleOpenDarInForm}
           />
         );
       case 'audit_logs':
         return (
           <ReportAndAuditView 
-            dars={dars} 
-            audits={audits} 
-            prints={prints} 
+            dars={scopedDars} 
+            audits={scopedAudits} 
+            prints={scopedPrints} 
             lang={lang} 
             translations={translations}
             activeReportType="audit_logs"
+            onOpenDar={handleOpenDarInForm}
           />
         );
       case 'users':
@@ -494,7 +810,18 @@ export default function App() {
     }
   };
 
-  const activeUserName = lang === 'TH' ? (currentUser.nameTh || currentUser.name) : lang === 'EN' ? (currentUser.nameEng || currentUser.username) : (currentUser.nameJp || currentUser.name || currentUser.username);
+  const activeUserName = lang === 'TH' ? (currentUser.nameTh || currentUser.name) : (currentUser.nameJp || currentUser.nameEng || currentUser.name || currentUser.username);
+
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-sky-50 flex items-center justify-center font-sans text-slate-700">
+        <div className="bg-white border border-sky-200 rounded-2xl px-6 py-5 shadow-sm flex items-center gap-3 text-xs font-bold">
+          <Cloud className="w-5 h-5 text-sky-600 animate-bounce" />
+          <span>{lang === 'TH' ? 'กำลังเชื่อมต่อ Firebase Cloud Firestore...' : 'Firebase Cloud Firestore に接続中...'}</span>
+        </div>
+      </div>
+    );
+  }
 
   // If the user is unauthenticated or has clicked Sign Out, render the Login/First-password wizard
   if (!isLoggedIn) {
@@ -510,11 +837,10 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-screen bg-slate-50 overflow-hidden font-sans text-slate-800 antialiased select-none">
-      
+    <div className="flex h-screen bg-sky-50/40 overflow-hidden font-sans text-slate-800 antialiased select-none">
       {/* 1. Sidebar desktop navigation */}
       <div className="hidden lg:block shrink-0">
-        <Sidebar 
+        <Sidebar
           currentTab={tab}
           setTab={setTab}
           currentUser={currentUser}
@@ -530,14 +856,14 @@ export default function App() {
 
       {/* 2. Responsive mobile sidebar top hamburger */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 bg-slate-900/60 z-45 lg:hidden animate-fade-in" onClick={() => setMobileMenuOpen(false)}>
-          <div className="w-80 h-full bg-slate-900" onClick={(e) => e.stopPropagation()}>
-            <div className="flex justify-end p-4 border-b border-slate-800">
-              <button onClick={() => setMobileMenuOpen(false)} className="text-white cursor-pointer">
+        <div className="fixed inset-0 bg-slate-900/40 z-45 lg:hidden" onClick={() => setMobileMenuOpen(false)}>
+          <div className="w-80 h-full bg-sky-50" onClick={(e) => e.stopPropagation()}>
+            <div className="flex justify-end p-4 border-b border-sky-200 bg-white">
+              <button onClick={() => setMobileMenuOpen(false)} className="text-slate-700 cursor-pointer">
                 <X className="w-6 h-6" />
               </button>
             </div>
-            <Sidebar 
+            <Sidebar
               currentTab={tab}
               setTab={setTab}
               currentUser={currentUser}
@@ -555,51 +881,61 @@ export default function App() {
 
       {/* 3. Main Workspace Area */}
       <div className="flex-1 flex flex-col h-screen overflow-hidden">
-        
         {/* Top Navbar Header */}
-        <header className="bg-white border-b border-slate-200 h-16 shrink-0 px-6 flex items-center justify-between no-print relative z-10 shadow-sm select-none">
+        <header className="bg-white border-b border-sky-200 h-16 shrink-0 px-6 flex items-center justify-between no-print relative z-10 shadow-sm select-none">
           <div className="flex items-center gap-3 text-left">
-            <button 
+            <button
               onClick={() => setMobileMenuOpen(true)}
-              className="p-1 text-slate-600 hover:bg-slate-100 rounded-lg lg:hidden cursor-pointer"
+              className="p-1.5 text-slate-600 hover:bg-sky-50 rounded-lg lg:hidden cursor-pointer"
             >
               <Menu className="w-6 h-6" />
             </button>
-            
-            <div className="flex items-center gap-2">
-              <Landmark className="w-5 h-5 text-blue-900" />
-              <h1 className="font-extrabold text-[#0f172a] text-sm md:text-base tracking-tight truncate hidden sm:block">
+
+            <div className="flex items-center gap-2.5">
+              <Landmark className="w-5 h-5 text-sky-600 shrink-0" />
+              <h1 className="font-extrabold text-slate-900 text-sm md:text-base tracking-tight truncate hidden sm:block">
                 {translations[lang].systemTitle}
               </h1>
             </div>
           </div>
 
-          <div className="flex items-center gap-4 text-xs">
-            {/* Quick Stats Header indicator */}
-            <div className="hidden md:flex items-center gap-1.5 bg-sky-50 border border-sky-100 px-3 py-1 rounded-full text-blue-800 font-extrabold shadow-sm">
-              <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
-              <span>{currentUser.role} Active Scope</span>
-            </div>
+          <div className="flex items-center gap-3 text-xs">
+            {firebaseUser ? (
+              <span className="hidden xl:inline-flex items-center gap-1.5 text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg font-bold whitespace-nowrap">
+                <Cloud className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Firebase Synced</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={handleConnectFirebase}
+                className="hidden md:inline-flex items-center gap-1.5 bg-white hover:bg-sky-50 text-sky-700 border border-sky-300 font-bold py-1.5 px-3 rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Cloud className="w-3.5 h-3.5 text-sky-600" />
+                <span>{lang === 'TH' ? 'เชื่อมต่อ Firebase (Google)' : 'Firebase接続 (Google)'}</span>
+              </button>
+            )}
 
-            {/* Quick Action Button */}
+            <span className="hidden md:inline-flex items-center gap-1.5 text-sky-700 font-semibold">
+              <ShieldCheck className="w-4 h-4 text-sky-600" />
+              <span>{currentUser.role}</span>
+            </span>
+
             <button
-               onClick={handleCreateNewDarBtn}
-               className="bg-[#0f172a] hover:bg-slate-800 text-white font-bold py-2 px-3.5 rounded-xl flex items-center gap-1.5 transition-all cursor-pointer shadow-md"
+              onClick={handleCreateNewDarBtn}
+              className="bg-sky-600 hover:bg-sky-700 text-white font-bold py-2 px-4 rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm whitespace-nowrap shrink-0"
             >
-              <span>+ {lang === 'TH' ? 'สร้างคำร้อง DARใหม่' : 'Create DAR Form'}</span>
+              <span>+ {lang === 'TH' ? 'สร้างคำร้อง DAR ใหม่' : '新規DAR申請作成'}</span>
             </button>
 
-            {/* Active user status badge */}
-            <div className="flex items-center gap-2.5 border-l border-slate-200 pl-4 text-left">
-              <div className="w-9 h-9 rounded-xl bg-orange-100 flex items-center justify-center text-slate-800 font-extrabold text-sm border border-orange-200">
+            <div className="flex items-center gap-2.5 border-l border-sky-200 pl-4 text-left">
+              <div className="w-9 h-9 rounded-xl bg-sky-100 flex items-center justify-center text-sky-800 font-extrabold text-xs border border-sky-200">
                 {currentUser.username.substring(0, 3)}
               </div>
               <div className="text-left hidden sm:block">
-                <div className="font-extrabold text-slate-900 leading-none">
-                  {activeUserName}
-                </div>
-                <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-                  {currentUser.role} ID: {currentUser.username}
+                <div className="font-bold text-slate-900 leading-none">{activeUserName}</div>
+                <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                  {currentUser.email}
                 </div>
               </div>
             </div>
@@ -607,19 +943,48 @@ export default function App() {
         </header>
 
         {/* Actionable Render Content Body */}
-        <main className="flex-1 overflow-y-auto p-6 md:p-8 space-y-6 scrollbar-thin print:p-0 bg-slate-50">
+        <main className="flex-1 overflow-y-auto p-6 md:p-8 space-y-6 scrollbar-thin print:p-0 bg-sky-50/40">
+          {firebaseUser && dars.length === 0 && (
+            <div className="bg-white border border-sky-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print shadow-sm">
+              <div className="flex items-center gap-2.5 text-xs text-slate-700">
+                <UploadCloud className="w-4 h-4 text-sky-600 shrink-0" />
+                <span>
+                  {lang === 'TH'
+                    ? 'ฐานข้อมูล Cloud Firestore ยังไม่มีรายการ DAR เริ่มต้น ท่านสามารถนำเข้าข้อมูลตัวอย่างหรือกดสร้างคำร้องใหม่ได้ทันที'
+                    : 'Cloud Firestoreに初期DARデータがまだありません。サンプルデータをインポートするか新規申請を作成できます。'}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={isSeedingFirebase}
+                onClick={handleSeedSampleDars}
+                className="px-3.5 py-2 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {isSeedingFirebase
+                  ? lang === 'TH'
+                    ? 'กำลังนำเข้า...'
+                    : 'インポート中...'
+                  : lang === 'TH'
+                  ? 'นำเข้าข้อมูลตัวอย่าง DAR ขึ้น Firebase'
+                  : 'サンプルDARをFirebaseへ同期'}
+              </button>
+            </div>
+          )}
           {activePageDisplay()}
         </main>
       </div>
 
       {/* 4. Action Toast Notifications */}
       {toast && (
-        <div className={`fixed bottom-6 right-6 p-4 rounded-2xl shadow-xl border flex items-center gap-2.5 z-50 animate-bounce no-print ${
-          toast.type === 'success' ? 'bg-slate-950 text-white border-slate-800' :
-          toast.type === 'error' ? 'bg-rose-950 text-rose-300 border-rose-800' :
-          'bg-indigo-950 text-indigo-300 border-indigo-900'
-        }`}>
-          <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+        <div
+          className={`fixed bottom-6 right-6 p-4 rounded-2xl shadow-lg border flex items-center gap-2.5 z-50 no-print ${
+            toast.type === 'success'
+              ? 'bg-sky-900 text-white border-sky-700'
+              : toast.type === 'error'
+              ? 'bg-rose-900 text-rose-100 border-rose-700'
+              : 'bg-white text-sky-900 border-sky-200'
+          }`}
+        >
           <span className="text-xs font-bold leading-none">{toast.message}</span>
         </div>
       )}

@@ -17,6 +17,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { DARForm, User, AuditTrail } from '../types/dar';
+import { getDarWorkflowSummary } from '../utils/darWorkflowStatus';
 
 interface DashboardViewProps {
   dars: DARForm[];
@@ -95,16 +96,16 @@ export default function DashboardView({
               <ArrowRight className="w-4 h-4 text-blue-600 shrink-0" />
             </button>
             <button
-              onClick={() => setTab('reports')}
+              onClick={() => setTab('my_requests')}
               className="p-4 bg-slate-50 hover:bg-slate-100/50 border border-slate-200 rounded-xl flex items-center justify-between text-slate-800 transition-colors text-left font-medium cursor-pointer"
             >
               <div className="space-y-1">
                 <div className="flex items-center gap-2 font-bold text-sm">
                   <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                  {lang === 'TH' ? 'ดูสถานะเอกสาร' : lang === 'JP' ? '文書状態を確認' : 'View Doc Register'}
+                  {lang === 'TH' ? 'ประวัติคำขอของฉัน' : lang === 'JP' ? '自分の申請履歴' : 'My Request History'}
                 </div>
                 <div className="text-xs text-slate-500 font-normal">
-                  {lang === 'TH' ? 'ตรวจสอบบัญชีขึ้นทะเบียน' : lang === 'JP' ? '登録データ、マスターリスト' : 'Track live documents'}
+                  {lang === 'TH' ? 'ติดตามสถานะเอกสารที่ฉันส่งขอ' : lang === 'JP' ? '自分の申請ステータスを確認' : 'Track my submitted requests'}
                 </div>
               </div>
               <ArrowRight className="w-4 h-4 text-slate-500 shrink-0" />
@@ -472,11 +473,19 @@ export default function DashboardView({
       <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
           <div className="space-y-0.5">
-            <h3 className="font-extrabold text-slate-800 text-base">{lang === 'TH' ? 'รายการคำร้องด้านเอกสารล่าสุด' : lang === 'JP' ? '最近の文書処置申請一覧' : 'Recent Document Action Requests'}</h3>
-            <p className="text-xs text-slate-500">{lang === 'TH' ? 'คลิกที่ใบคำขอเพื่อเปิดตรวจสอบสถิติ ลงความเห็น หรือพิมพ์สำเนา' : lang === 'JP' ? '審査・印刷を希望する申請書をクリックして詳細表示できます' : 'Observe actions request history status paths'}</p>
+            <h3 className="font-extrabold text-slate-800 text-base">
+              {currentUser.role === 'User'
+                ? (lang === 'TH' ? 'รายการคำร้องของฉันล่าสุด' : lang === 'JP' ? '自分の最近の申請一覧' : 'My Recent Requests')
+                : (lang === 'TH' ? 'รายการคำร้องด้านเอกสารล่าสุด' : lang === 'JP' ? '最近の文書処置申請一覧' : 'Recent Document Action Requests')}
+            </h3>
+            <p className="text-xs text-slate-500">
+              {currentUser.role === 'User'
+                ? (lang === 'TH' ? 'แสดงเฉพาะประวัติคำขอที่คุณเป็นผู้ยื่นเรื่องเท่านั้น' : lang === 'JP' ? 'ご自身が提出した申請のみ表示しています' : 'Showing only requests submitted by you')
+                : (lang === 'TH' ? 'คลิกที่ใบคำขอเพื่อเปิดตรวจสอบสถิติ ลงความเห็น หรือพิมพ์สำเนา' : lang === 'JP' ? '審査・印刷を希望する申請書をクリックして詳細表示できます' : 'Observe actions request history status paths')}
+            </p>
           </div>
           <button 
-            onClick={() => setTab('reports')}
+            onClick={() => setTab(currentUser.role === 'User' ? 'my_requests' : 'reports')}
             className="text-xs text-indigo-600 hover:text-indigo-800 font-bold flex items-center gap-1 self-start sm:self-center cursor-pointer"
           >
             {lang === 'TH' ? 'ดูทั้งหมด' : lang === 'JP' ? '全申請表示' : 'See all items'}
@@ -527,23 +536,54 @@ export default function DashboardView({
                       </div>
                     </td>
                     <td className="py-3 px-3">
-                      <div className="flex items-center justify-center gap-1 bg-slate-50 p-1.5 rounded-lg border border-slate-100/80">
-                        {/* Step status dots */}
-                        <div className="flex gap-1">
-                          <span className="w-2 h-2 rounded-full bg-emerald-500" title="Requester Done" />
-                          <span className={`w-2 h-2 rounded-full ${dar.checkedBy?.userId ? 'bg-emerald-500' : dar.status === 'rejected' ? 'bg-rose-400' : 'bg-slate-200'}`} title="Checked step" />
-                          <span className={`w-2 h-2 rounded-full ${dar.dccChecklist?.checked ? 'bg-emerald-500' : (dar.status === 'pending_dcc') ? 'bg-blue-400' : 'bg-slate-200'}`} title="DCC checklist step" />
-                          <span className={`w-2 h-2 rounded-full ${dar.qmrApproval?.status === 'Approved' ? 'bg-emerald-500' : dar.qmrApproval?.status === 'Not_Approved' ? 'bg-rose-500' : 'bg-slate-200'}`} title="QMR final decision" />
-                        </div>
-                        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${badgeStyle} ml-1`}>
-                          {dar.status === 'approved' ? t.statusApproved :
-                           dar.status === 'pending_approval' ? t.statusPendingApproval :
-                           dar.status === 'pending_dcc' ? t.statusPendingDcc :
-                           dar.status === 'pending_qmr' ? t.statusPendingQmr :
-                           dar.status === 'rejected' ? t.statusRejected :
-                           dar.status === 'not_approved' ? t.statusNotApproved : t.statusDraft}
-                        </span>
-                      </div>
+                      {(() => {
+                        const summary = getDarWorkflowSummary(dar);
+                        const stepLabel =
+                          lang === 'TH'
+                            ? summary.headlineTh
+                            : lang === 'JP'
+                            ? summary.headlineJp
+                            : summary.headlineEn;
+                        return (
+                          <div className="flex flex-col items-center gap-1 bg-sky-50/70 p-2 rounded-lg border border-sky-100">
+                            <div className="flex items-center gap-1">
+                              {summary.steps.map((s) => (
+                                <span
+                                  key={s.key}
+                                  className={`w-2.5 h-2.5 rounded-full ${
+                                    s.state === 'completed'
+                                      ? 'bg-emerald-500'
+                                      : s.state === 'current'
+                                      ? 'bg-sky-500 animate-pulse'
+                                      : s.state === 'rejected'
+                                      ? 'bg-rose-500'
+                                      : 'bg-slate-200'
+                                  }`}
+                                  title={lang === 'TH' ? s.labelTh : s.labelEn}
+                                />
+                              ))}
+                              <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${badgeStyle} ml-1`}>
+                                {dar.status === 'approved'
+                                  ? t.statusApproved
+                                  : dar.status === 'pending_approval'
+                                  ? t.statusPendingApproval
+                                  : dar.status === 'pending_dcc'
+                                  ? t.statusPendingDcc
+                                  : dar.status === 'pending_qmr'
+                                  ? t.statusPendingQmr
+                                  : dar.status === 'rejected'
+                                  ? t.statusRejected
+                                  : dar.status === 'not_approved'
+                                  ? t.statusNotApproved
+                                  : t.statusDraft}
+                              </span>
+                            </div>
+                            <span className="text-[10px] font-semibold text-sky-900 text-center leading-tight">
+                              {stepLabel}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-3 px-3 text-right">
                       <button

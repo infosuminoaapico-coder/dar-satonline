@@ -20,6 +20,9 @@ import {
   Upload
 } from 'lucide-react';
 import { User } from '../types/dar';
+import { recordAuditEvent, compressSignatureDataUrl } from '../services/firebaseService';
+import { saveRememberedSignature } from '../utils/signatureStorage';
+import { createUniqueId } from '../utils/uniqueId';
 
 interface ProfileViewProps {
   currentUser: User;
@@ -45,6 +48,10 @@ export default function ProfileView({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDrawRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setCurrentSignature(currentUser.signatureUrl || '');
+  }, [currentUser.id, currentUser.signatureUrl]);
 
   // Canvas size and setup
   useEffect(() => {
@@ -126,6 +133,7 @@ export default function ProfileView({
     // Convert drawn canvas block to simple inline PNG data url
     const dataUrl = canvasRef.current.toDataURL('image/png');
     setCurrentSignature(dataUrl);
+    saveRememberedSignature(currentUser, dataUrl);
 
     const updatedUser: User = {
       ...currentUser,
@@ -143,7 +151,7 @@ export default function ProfileView({
 
     // Fire log
     const auditLog = {
-      id: 'log_' + Date.now(),
+      id: createUniqueId('log'),
       timestamp: new Date().toISOString(),
       userId: currentUser.id,
       username: currentUser.username,
@@ -153,11 +161,7 @@ export default function ProfileView({
       ipAddress: '127.0.0.1'
     };
     
-    fetch('/api/audits', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(auditLog)
-    }).catch(err => console.error(err));
+    recordAuditEvent(auditLog).catch(err => console.error(err));
   };
 
   const handleUploadSignature = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -165,10 +169,12 @@ export default function ProfileView({
     if (!file) return;
 
     const reader = new FileReader();
-    reader.onload = (event) => {
-      const dataUrl = event.target?.result as string;
-      if (dataUrl) {
+    reader.onload = async (event) => {
+      const rawDataUrl = event.target?.result as string;
+      if (rawDataUrl) {
+        const dataUrl = await compressSignatureDataUrl(rawDataUrl);
         setCurrentSignature(dataUrl);
+        saveRememberedSignature(currentUser, dataUrl);
 
         const updatedUser: User = {
           ...currentUser,
@@ -186,7 +192,7 @@ export default function ProfileView({
 
         // Fire audit log
         const auditLog = {
-          id: 'log_' + Date.now(),
+          id: createUniqueId('log'),
           timestamp: new Date().toISOString(),
           userId: currentUser.id,
           username: currentUser.username,
@@ -196,11 +202,7 @@ export default function ProfileView({
           ipAddress: '127.0.0.1'
         };
 
-        fetch('/api/audits', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(auditLog)
-        }).catch(err => console.error(err));
+        recordAuditEvent(auditLog).catch(err => console.error(err));
       }
     };
     reader.readAsDataURL(file);

@@ -1,0 +1,423 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated corporate user profile (non-PII fields for QMS role routing)",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "empNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "nameEng": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "nameTh": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "nameJp": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "division": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "position": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["User", "Approver", "DCC", "QMR", "Admin"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "empNo", "name", "department", "role", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Strictly isolated PII and personal digital signature data per user",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "signatureUrl": {
+          "type": "string",
+          "maxLength": 200000
+        },
+        "isFirstLogin": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "AdminRegistry": {
+      "title": "AdminRegistry",
+      "description": "Explicit Firestore lookup document granting System Admin clearance",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "DarDocument": {
+      "title": "DarDocument",
+      "description": "Document Action Request (DAR) ISO QMS workflow record",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "darNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "createdDate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "section": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "pending_approval", "pending_dcc", "pending_qmr", "approved", "not_approved", "rejected"]
+        },
+        "objective": {
+          "type": "string",
+          "enum": ["new_register", "revised", "cancelled", "copy", "uncontrolled", "shredding", "other"]
+        },
+        "objectiveOtherDetails": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "documentTypes": {
+          "type": "array"
+        },
+        "documentTypeOtherDetails": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "documents": {
+          "type": "array"
+        },
+        "hasHardCopy": {
+          "type": "boolean"
+        },
+        "hardCopyQty": {
+          "type": "number"
+        },
+        "hasSoftFile": {
+          "type": "boolean"
+        },
+        "softFileLocation": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "relatedDocs": {
+          "type": "object"
+        },
+        "relatedDocsRemarks": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "distributions": {
+          "type": "array"
+        },
+        "requestedBy": {
+          "type": "object"
+        },
+        "checkedBy": {
+          "type": "object"
+        },
+        "dccChecklist": {
+          "type": "object"
+        },
+        "qmrApproval": {
+          "type": "object"
+        },
+        "notifyUserIds": {
+          "type": "array"
+        },
+        "sharedWithUids": {
+          "type": "array"
+        },
+        "lastEmailSentAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "printCount": {
+          "type": "number"
+        },
+        "version": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "darNo", "createdDate", "department", "status", "objective", "documents", "createdAt", "updatedAt"]
+    },
+    "DarHistoryEntry": {
+      "title": "DarHistoryEntry",
+      "description": "Immutable workflow transition history tied to parent DAR",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "darId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "fromStatus": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "toStatus": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "darId", "actorUid", "action", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable ISO QMS audit trail log",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "timestamp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "role": {
+          "type": "string",
+          "enum": ["User", "Approver", "DCC", "QMR", "Admin"]
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "details": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "ipAddress": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "timestamp", "userId", "username", "role", "action", "details", "createdAt"]
+    },
+    "PrintLog": {
+      "title": "PrintLog",
+      "description": "Immutable controlled copy print log",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "darId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "darNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "printedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "printedByRole": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "timestamp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerUid", "darId", "darNo", "printedBy", "timestamp", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Non-PII authenticated user profiles and RBAC role assignments"
+    },
+    "/users/{userId}/private/{privateId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Owner/admin isolated PII and digital signature storage"
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRegistry" },
+      "description": "Admin role lookup documents"
+    },
+    "/dars/{darId}": {
+      "schema": { "$ref": "#/entities/DarDocument" },
+      "description": "QMS Document Action Request workflow documents"
+    },
+    "/dars/{darId}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/DarHistoryEntry" },
+      "description": "Immutable transition history subcollection per DAR"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit trail entries"
+    },
+    "/printLogs/{printId}": {
+      "schema": { "$ref": "#/entities/PrintLog" },
+      "description": "Immutable controlled document print logs"
+    }
+  }
+}

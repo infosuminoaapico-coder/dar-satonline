@@ -1,0 +1,354 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny Catch-All)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Primitive Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'info.suminoaapico@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function getUserRole() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : 'User';
+    }
+
+    function isWorkflowStaff() {
+      return isAdmin() || getUserRole() in ['Approver', 'DCC', 'QMR', 'Admin'];
+    }
+
+    function isValidRole(role) {
+      return role in ['User', 'Approver', 'DCC', 'QMR', 'Admin'];
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'empNo', 'name', 'department', 'role', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'empNo', 'name', 'nameEng', 'nameTh', 'nameJp',
+          'department', 'division', 'position', 'role', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.empNo is string && data.empNo.size() >= 1 && data.empNo.size() <= 64
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && (!('nameEng' in data) || (data.nameEng is string && data.nameEng.size() <= 200))
+        && (!('nameTh' in data) || (data.nameTh is string && data.nameTh.size() <= 200))
+        && (!('nameJp' in data) || (data.nameJp is string && data.nameJp.size() <= 200))
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 100
+        && (!('division' in data) || (data.division is string && data.division.size() <= 100))
+        && (!('position' in data) || (data.position is string && data.position.size() <= 120))
+        && isValidRole(data.role)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserPrivate(data) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'signatureUrl', 'isFirstLogin', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && (!('signatureUrl' in data) || (data.signatureUrl is string && data.signatureUrl.size() <= 200000))
+        && (!('isFirstLogin' in data) || data.isFirstLogin is bool)
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAdminRegistry(data) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid)
+        && data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128
+        && data.createdAt == request.time;
+    }
+
+    function isValidDarStatus(st) {
+      return st in ['draft', 'pending_approval', 'pending_dcc', 'pending_qmr', 'approved', 'not_approved', 'rejected'];
+    }
+
+    function isValidDarObjective(obj) {
+      return obj in ['new_register', 'revised', 'cancelled', 'copy', 'uncontrolled', 'shredding', 'other'];
+    }
+
+    function isValidDar(data) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'darNo', 'createdDate', 'department',
+          'status', 'objective', 'documents', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'darNo', 'createdDate', 'department', 'section',
+          'draft', 'status', 'objective', 'objectiveOtherDetails',
+          'documentTypes', 'documentTypeOtherDetails', 'documents',
+          'hasHardCopy', 'hardCopyQty', 'hasSoftFile', 'softFileLocation',
+          'relatedDocs', 'relatedDocsRemarks', 'distributions',
+          'requestedBy', 'checkedBy', 'dccChecklist', 'qmrApproval',
+          'notifyUserIds', 'sharedWithUids', 'lastEmailSentAt',
+          'printCount', 'version', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.darNo is string && data.darNo.size() >= 1 && data.darNo.size() <= 64
+        && data.createdDate is string && data.createdDate.size() >= 1 && data.createdDate.size() <= 32
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 120
+        && (!('section' in data) || (data.section is string && data.section.size() <= 120))
+        && (!('draft' in data) || data.draft is bool)
+        && isValidDarStatus(data.status)
+        && isValidDarObjective(data.objective)
+        && (!('objectiveOtherDetails' in data) || (data.objectiveOtherDetails is string && data.objectiveOtherDetails.size() <= 500))
+        && (!('documentTypes' in data) || (data.documentTypes is list && data.documentTypes.size() <= 15 && (data.documentTypes.size() == 0 || data.documentTypes[0] is string)))
+        && (!('documentTypeOtherDetails' in data) || (data.documentTypeOtherDetails is string && data.documentTypeOtherDetails.size() <= 500))
+        && data.documents is list && data.documents.size() >= 1 && data.documents.size() <= 30 && data.documents[0] is map
+        && (!('hasHardCopy' in data) || data.hasHardCopy is bool)
+        && (!('hardCopyQty' in data) || (data.hardCopyQty is number && data.hardCopyQty >= 0 && data.hardCopyQty <= 1000))
+        && (!('hasSoftFile' in data) || data.hasSoftFile is bool)
+        && (!('softFileLocation' in data) || (data.softFileLocation is string && data.softFileLocation.size() <= 500))
+        && (!('relatedDocs' in data) || data.relatedDocs is map)
+        && (!('relatedDocsRemarks' in data) || (data.relatedDocsRemarks is string && data.relatedDocsRemarks.size() <= 1000))
+        && (!('distributions' in data) || (data.distributions is list && data.distributions.size() <= 30 && (data.distributions.size() == 0 || data.distributions[0] is map)))
+        && (!('requestedBy' in data) || data.requestedBy is map)
+        && (!('checkedBy' in data) || data.checkedBy is map)
+        && (!('dccChecklist' in data) || data.dccChecklist is map)
+        && (!('qmrApproval' in data) || data.qmrApproval is map)
+        && (!('notifyUserIds' in data) || (data.notifyUserIds is list && data.notifyUserIds.size() <= 50 && (data.notifyUserIds.size() == 0 || data.notifyUserIds[0] is string)))
+        && (!('sharedWithUids' in data) || (data.sharedWithUids is list && data.sharedWithUids.size() <= 50 && (data.sharedWithUids.size() == 0 || data.sharedWithUids[0] is string)))
+        && (!('lastEmailSentAt' in data) || (data.lastEmailSentAt is string && data.lastEmailSentAt.size() <= 64))
+        && (!('printCount' in data) || (data.printCount is number && data.printCount >= 0 && data.printCount <= 10000))
+        && (!('version' in data) || (data.version is number && data.version >= 1 && data.version <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidDarHistory(data) {
+      return data.keys().hasAll(['id', 'darId', 'actorUid', 'action', 'createdAt'])
+        && data.keys().hasOnly(['id', 'darId', 'actorUid', 'action', 'fromStatus', 'toStatus', 'comment', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.darId)
+        && isValidId(data.actorUid)
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
+        && (!('fromStatus' in data) || (data.fromStatus is string && data.fromStatus.size() <= 40))
+        && (!('toStatus' in data) || (data.toStatus is string && data.toStatus.size() <= 40))
+        && (!('comment' in data) || (data.comment is string && data.comment.size() <= 1000))
+        && data.createdAt == request.time;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'timestamp', 'userId', 'username', 'role', 'action', 'details', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'timestamp', 'userId', 'username', 'role', 'action', 'details', 'ipAddress', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.timestamp is string && data.timestamp.size() >= 1 && data.timestamp.size() <= 64
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 128
+        && isValidRole(data.role)
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 120
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 2000
+        && (!('ipAddress' in data) || (data.ipAddress is string && data.ipAddress.size() <= 64))
+        && data.createdAt == request.time;
+    }
+
+    function isValidPrintLog(data) {
+      return data.keys().hasAll(['id', 'ownerUid', 'darId', 'darNo', 'printedBy', 'timestamp', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'darId', 'darNo', 'printedBy', 'printedByRole', 'timestamp', 'reason', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerUid)
+        && data.darId is string && data.darId.size() >= 1 && data.darId.size() <= 128
+        && data.darNo is string && data.darNo.size() >= 1 && data.darNo.size() <= 64
+        && data.printedBy is string && data.printedBy.size() >= 1 && data.printedBy.size() <= 200
+        && (!('printedByRole' in data) || (data.printedByRole is string && data.printedByRole.size() <= 64))
+        && data.timestamp is string && data.timestamp.size() >= 1 && data.timestamp.size() <= 64
+        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 500))
+        && data.createdAt == request.time;
+    }
+
+    // 4. Connection Validation Probe
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow write: if false;
+    }
+
+    // 5. Admins Collection
+    match /admins/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(userId) && isValidAdminRegistry(incoming()) && incoming().uid == userId;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 6. Users Collection (Split PII Isolation)
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && (
+          (isOwner(userId) && incoming().uid == request.auth.uid && incoming().role == 'User') ||
+          (isAdmin() && incoming().uid == userId)
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && (
+          isAdmin() ||
+          (isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'empNo', 'name', 'nameEng', 'nameTh', 'nameJp',
+              'department', 'division', 'position', 'updatedAt'
+            ]))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+
+      match /private/{privateId} {
+        allow get, list: if isOwner(userId) || isAdmin();
+        allow create: if (isOwner(userId) || isAdmin())
+          && isValidId(userId)
+          && isValidId(privateId)
+          && isValidUserPrivate(incoming())
+          && incoming().uid == userId;
+        allow update: if (isOwner(userId) || isAdmin())
+          && isValidId(userId)
+          && isValidId(privateId)
+          && isValidUserPrivate(incoming())
+          && incoming().uid == existing().uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'signatureUrl', 'isFirstLogin', 'updatedAt']);
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(privateId);
+      }
+    }
+
+    // 7. DAR Documents Collection
+    match /dars/{darId} {
+      allow get: if isVerifiedUser()
+        && isValidId(darId)
+        && (isAdmin() || isWorkflowStaff() || existing().ownerUid == request.auth.uid || ('sharedWithUids' in existing() && request.auth.uid in existing().sharedWithUids));
+
+      allow list: if isVerifiedUser()
+        && (isAdmin() || isWorkflowStaff() || existing().ownerUid == request.auth.uid || ('sharedWithUids' in existing() && request.auth.uid in existing().sharedWithUids));
+
+      allow create: if isVerifiedUser()
+        && isValidId(darId)
+        && isValidDar(incoming())
+        && incoming().id == darId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && (isAdmin() || incoming().status in ['draft', 'pending_approval']);
+
+      allow update: if isVerifiedUser()
+        && isValidId(darId)
+        && isValidDar(incoming())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            existing().ownerUid == request.auth.uid
+            && !(existing().status in ['approved', 'not_approved'])
+            && incoming().status in ['draft', 'pending_approval']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'darNo', 'department', 'section', 'draft', 'status',
+              'objective', 'objectiveOtherDetails', 'documentTypes', 'documentTypeOtherDetails',
+              'documents', 'hasHardCopy', 'hardCopyQty', 'hasSoftFile', 'softFileLocation',
+              'relatedDocs', 'relatedDocsRemarks', 'distributions', 'requestedBy',
+              'notifyUserIds', 'sharedWithUids', 'lastEmailSentAt', 'updatedAt', 'version'
+            ])
+          )
+          || (
+            isWorkflowStaff()
+            && !(existing().status in ['approved', 'not_approved'])
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'draft', 'checkedBy', 'dccChecklist', 'qmrApproval',
+              'distributions', 'lastEmailSentAt', 'updatedAt', 'printCount', 'sharedWithUids'
+            ])
+          )
+          || (
+            isWorkflowStaff()
+            && existing().status == 'approved'
+            && incoming().status == 'approved'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'distributions', 'printCount', 'lastEmailSentAt', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(darId);
+
+      // Master Gate Subcollection: Workflow Transition History
+      match /history/{historyId} {
+        allow get, list: if isVerifiedUser()
+          && (isAdmin() || isWorkflowStaff() || get(/databases/$(database)/documents/dars/$(darId)).data.ownerUid == request.auth.uid);
+
+        allow create: if isVerifiedUser()
+          && isValidId(darId)
+          && isValidId(historyId)
+          && isValidDarHistory(incoming())
+          && incoming().id == historyId
+          && incoming().darId == darId
+          && incoming().actorUid == request.auth.uid
+          && existsAfter(/databases/$(database)/documents/dars/$(darId))
+          && (isAdmin() || isWorkflowStaff() || get(/databases/$(database)/documents/dars/$(darId)).data.ownerUid == request.auth.uid);
+
+        allow update, delete: if false;
+      }
+    }
+
+    // 8. Immutable Audit Logs
+    match /auditLogs/{logId} {
+      allow get, list: if isVerifiedUser()
+        && (isAdmin() || isWorkflowStaff() || existing().ownerUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidAuditLog(incoming())
+        && incoming().id == logId
+        && incoming().ownerUid == request.auth.uid;
+
+      allow update, delete: if false;
+    }
+
+    // 9. Immutable Print Logs
+    match /printLogs/{printId} {
+      allow get, list: if isVerifiedUser()
+        && (isAdmin() || isWorkflowStaff() || existing().ownerUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(printId)
+        && isValidPrintLog(incoming())
+        && incoming().id == printId
+        && incoming().ownerUid == request.auth.uid;
+
+      allow update, delete: if false;
+    }
+  }
+}

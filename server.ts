@@ -4,14 +4,56 @@ import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
+import nodemailer from 'nodemailer';
 
 dotenv.config();
 
 // Ensure data folder exists
 const DATA_FILE = path.join(process.cwd(), 'data_store.json');
 
-// Initialize dummy storage state matching our structures
+// Initialize storage state matching our structures
 import { MOCK_USERS, INITIAL_DARS, INITIAL_AUDITS, INITIAL_PRINTS } from './src/data/mockData';
+
+function reconcileUsersWithDirectory(existingUsers: any[] = []): any[] {
+  const existingMap = new Map<string, any>();
+  for (const u of existingUsers) {
+    if (u && u.id) {
+      existingMap.set(u.id, u);
+    }
+  }
+
+  return MOCK_USERS
+    .filter((canonical) => typeof canonical.email === 'string' && canonical.email.trim().includes('@'))
+    .map((canonical) => {
+      const prev = existingMap.get(canonical.id);
+      if (!prev) return canonical;
+      return {
+        ...canonical,
+        password: prev.password || canonical.password,
+        isFirstLogin: prev.isFirstLogin === false ? false : canonical.isFirstLogin,
+        signatureUrl: prev.signatureUrl || canonical.signatureUrl
+      };
+    });
+}
+
+function ensureUniqueIds<T extends Record<string, any> = any>(items: T[] = [], prefix = 'item'): T[] {
+  if (!Array.isArray(items)) return [];
+  const seen = new Map<string, number>();
+  return items.map((item, idx) => {
+    const baseId = item?.id ? String(item.id) : `${prefix}_${idx}`;
+    const count = seen.get(baseId) || 0;
+    seen.set(baseId, count + 1);
+    if (count === 0) return item;
+    return {
+      ...item,
+      id: `${baseId}_dup${count}`
+    };
+  });
+}
+
+function generateServerUniqueId(prefix = 'log'): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
 
 let dbState = {
   users: MOCK_USERS,
@@ -26,8 +68,15 @@ if (fs.existsSync(DATA_FILE)) {
     const raw = fs.readFileSync(DATA_FILE, 'utf-8');
     const parsed = JSON.parse(raw);
     if (parsed.users && parsed.dars && parsed.audits && parsed.prints) {
-      dbState = parsed;
-      console.log('Successfully loaded persistent state from data_store.json');
+      dbState = {
+        ...parsed,
+        users: ensureUniqueIds(reconcileUsersWithDirectory(parsed.users), 'user'),
+        dars: ensureUniqueIds(parsed.dars, 'dar'),
+        audits: ensureUniqueIds(parsed.audits, 'log'),
+        prints: ensureUniqueIds(parsed.prints, 'print')
+      };
+      fs.writeFileSync(DATA_FILE, JSON.stringify(dbState, null, 2), 'utf-8');
+      console.log('Successfully loaded and synced persistent state from data_store.json');
     }
   } catch (err) {
     console.error('Failed to parse data_store.json, using defaults', err);
@@ -77,6 +126,7 @@ async function supabaseCall(endpoint: string, method: 'GET' | 'POST' | 'DELETE' 
   const options: RequestInit = {
     method,
     headers,
+    signal: AbortSignal.timeout(5000)
   };
   
   if (body) {
@@ -96,34 +146,43 @@ async function supabaseCall(endpoint: string, method: 'GET' | 'POST' | 'DELETE' 
 }
 
 async function checkSupabaseConnectivity() {
+  if (!SB_URL || !SB_KEY) {
+    isSupabaseOnline = false;
+    console.log('[STORAGE] Using local persistent storage (data_store.json).');
+    return;
+  }
+
   try {
     const cleanBase = SB_URL.endsWith('/') ? SB_URL : SB_URL + '/';
     const res = await fetch(`${cleanBase}employees?limit=1`, {
       headers: {
         'apikey': SB_KEY,
         'Authorization': `Bearer ${SB_KEY}`
-      }
+      },
+      signal: AbortSignal.timeout(3000)
     });
     if (res.ok) {
       isSupabaseOnline = true;
-      console.log('✓ ✓ ✓ [SUCCESS] SUMINO QMS Connected successfully to Supabase PostgreSQL Database (employees table is live!).');
+      console.log('[STORAGE] Connected to Supabase PostgreSQL Database (employees table active).');
     } else {
       const res2 = await fetch(`${cleanBase}users?limit=1`, {
         headers: {
           'apikey': SB_KEY,
           'Authorization': `Bearer ${SB_KEY}`
-        }
+        },
+        signal: AbortSignal.timeout(3000)
       });
       if (res2.ok) {
         isSupabaseOnline = true;
-        console.log('✓ ✓ ✓ [SUCCESS] SUMINO QMS Connected to Supabase (using users table fallback).');
+        console.log('[STORAGE] Connected to Supabase (users table fallback active).');
       } else {
-        console.warn('⚠️ [WARNING] Connected to Supabase REST but tables were not fully completed. Operating in hybrid persistent mode.');
         isSupabaseOnline = true;
+        console.log('[STORAGE] Connected to Supabase REST; operating in hybrid persistent mode.');
       }
     }
-  } catch (err) {
-    console.warn('⚠️ [OFFLINE] Supabase could not be contacted on startup. Operating in local memory fallback mode.', err);
+  } catch {
+    isSupabaseOnline = false;
+    console.log('[STORAGE] Supabase unreachable in current environment; using local persistent storage (data_store.json).');
   }
 }
 
@@ -198,6 +257,8 @@ function mapDbDarToApp(row: any): any {
     checkedBy: row.checked_by || {},
     dccChecklist: row.dcc_checklist || {},
     qmrApproval: row.qmr_approval || {},
+    notifyUserIds: row.notify_user_ids || row.notifyUserIds || [],
+    lastEmailSentAt: row.last_email_sent_at || row.lastEmailSentAt || undefined,
     printCount: row.print_count || 0,
     version: row.version || 1
   };
@@ -378,9 +439,6 @@ function mapAppAuditToDb(a: any): any {
   };
 }
 
-// Boot setup check
-checkSupabaseConnectivity();
-
 // Lazy load Gemini API
 let aiClient: any = null;
 function getGeminiClient() {
@@ -394,6 +452,7 @@ function getGeminiClient() {
 }
 
 async function startServer() {
+  await checkSupabaseConnectivity();
   const app = express();
   const PORT = 3000;
 
@@ -410,10 +469,11 @@ async function startServer() {
           console.warn('employees table fetch failed, trying users...', e);
           rows = await supabaseCall('users?select=*');
         }
-        const list = rows.map(mapDbUserToApp);
-        dbState.users = list;
+        const remoteList = rows.map(mapDbUserToApp);
+        const reconciled = reconcileUsersWithDirectory(remoteList);
+        dbState.users = reconciled;
         saveDB();
-        return res.json(list);
+        return res.json(reconciled);
       } catch (err) {
         console.error('Failed to fetch users from Supabase, applying local fallback:', err);
       }
@@ -488,8 +548,17 @@ async function startServer() {
           console.warn('dars table select failed, trying dar_requests fallback:', e);
           rows = await supabaseCall('dar_requests?select=*');
         }
-        // Sort descending by created_date
-        const list = rows.map(mapDbDarToApp).sort((a: any, b: any) => {
+        // Sort descending by created_date and preserve local notifyUserIds/lastEmailSentAt metadata
+        const prevMap = new Map(dbState.dars.map((d: any) => [d.id, d]));
+        const list = rows.map((r: any) => {
+          const mapped = mapDbDarToApp(r);
+          const prev: any = prevMap.get(mapped.id);
+          if (prev) {
+            mapped.notifyUserIds = mapped.notifyUserIds?.length ? mapped.notifyUserIds : (prev.notifyUserIds || []);
+            mapped.lastEmailSentAt = mapped.lastEmailSentAt || prev.lastEmailSentAt;
+          }
+          return mapped;
+        }).sort((a: any, b: any) => {
           return new Date(b.createdDate).getTime() - new Date(a.createdDate).getTime();
         });
         dbState.dars = list;
@@ -597,7 +666,7 @@ async function startServer() {
           console.warn('audit_logs fetch failed, trying audits:', e);
           rows = await supabaseCall('audits?select=*&order=timestamp.desc&limit=150');
         }
-        const list = rows.map(mapDbAuditToApp);
+        const list = ensureUniqueIds(rows.map(mapDbAuditToApp), 'log');
         dbState.audits = list;
         saveDB();
         return res.json(list);
@@ -605,19 +674,23 @@ async function startServer() {
         console.error('Failed to fetch audits from Supabase:', err);
       }
     }
-    res.json(dbState.audits);
+    res.json(ensureUniqueIds(dbState.audits, 'log'));
   });
 
   // API: Save Audit Trail
   app.post('/api/audits', async (req, res) => {
     const newAudit = req.body;
     if (newAudit && newAudit.id) {
-      dbState.audits.unshift(newAudit);
+      const existingIds = new Set(dbState.audits.map((a: any) => a.id));
+      const safeAudit = existingIds.has(newAudit.id)
+        ? { ...newAudit, id: `${newAudit.id}_${Math.random().toString(36).slice(2, 6)}` }
+        : newAudit;
+      dbState.audits.unshift(safeAudit);
       saveDB();
 
       if (isSupabaseOnline) {
         try {
-          const dbRow = mapAppAuditToDb(newAudit);
+          const dbRow = mapAppAuditToDb(safeAudit);
           
           try {
             await supabaseCall('audit_logs', 'POST', dbRow);
@@ -646,7 +719,7 @@ async function startServer() {
           console.warn('print_logs fetch failed, trying prints:', e);
           rows = await supabaseCall('prints?select=*&order=timestamp.desc');
         }
-        const list = rows.map(mapDbPrintToApp);
+        const list = ensureUniqueIds(rows.map(mapDbPrintToApp), 'print');
         dbState.prints = list;
         saveDB();
         return res.json(list);
@@ -654,14 +727,18 @@ async function startServer() {
         console.error('Failed to fetch prints from Supabase:', err);
       }
     }
-    res.json(dbState.prints);
+    res.json(ensureUniqueIds(dbState.prints, 'print'));
   });
 
   // API: Log Print Event
   app.post('/api/prints', async (req, res) => {
     const newPrint = req.body;
     if (newPrint && newPrint.id) {
-      dbState.prints.unshift(newPrint);
+      const existingIds = new Set(dbState.prints.map((p: any) => p.id));
+      const safePrint = existingIds.has(newPrint.id)
+        ? { ...newPrint, id: `${newPrint.id}_${Math.random().toString(36).slice(2, 6)}` }
+        : newPrint;
+      dbState.prints.unshift(safePrint);
       saveDB();
 
       if (isSupabaseOnline) {
@@ -729,6 +806,320 @@ Provide 2 short, bulleted actionable paragraphs in Thai:
       console.error('Gemini call error:', err);
       res.status(500).json({ error: 'Gemini service failed: ' + err.message });
     }
+  });
+
+  // API: Send Email Notification to Selected Stakeholders (Flex Card Layout, No Sample Image)
+  app.post('/api/send-email', async (req, res) => {
+    const {
+      recipients,
+      recipientNames,
+      subject,
+      message,
+      customNote,
+      darNo,
+      darDetails,
+      sender,
+      systemUrl,
+      approvalUrl,
+      portalUrl
+    } = req.body || {};
+
+    if (!Array.isArray(recipients) || recipients.length === 0) {
+      return res.status(400).json({ error: 'At least one recipient email is required.' });
+    }
+
+    const uniqueEmails = Array.from(
+      new Set(
+        recipients
+          .map((email: string) => (typeof email === 'string' ? email.trim() : ''))
+          .filter((email: string) => email.includes('@'))
+      )
+    );
+
+    if (uniqueEmails.length === 0) {
+      return res.status(400).json({ error: 'No valid email addresses provided.' });
+    }
+
+    const escapeHtml = (str: string) =>
+      String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+    const safeHttpUrl = (candidate: unknown, fallback: string) => {
+      if (typeof candidate === 'string' && /^https?:\/\/[^\s"'<>]+$/i.test(candidate.trim())) {
+        return candidate.trim();
+      }
+      return fallback;
+    };
+
+    const defaultBaseUrl = 'https://dar-sat-online.netlify.app/';
+    const resolvedPortalUrl = safeHttpUrl(portalUrl, defaultBaseUrl);
+    const resolvedSystemUrl = safeHttpUrl(systemUrl, resolvedPortalUrl);
+    const resolvedApprovalUrl = safeHttpUrl(
+      approvalUrl,
+      `${defaultBaseUrl}?tab=approval${darNo ? `&darNo=${encodeURIComponent(String(darNo))}` : ''}`
+    );
+
+    const finalSubject =
+      subject || `[SUMINO AAPICO QMS] แจ้งเตือนคำร้องขอเอกสาร / DAR Notification ${darNo ? `(${darNo})` : ''}`;
+    const finalMessage =
+      message ||
+      `Please review the QMS Document Action Request in the DAR Online System.\nPortal: ${resolvedPortalUrl}\nView Request: ${resolvedSystemUrl}\nApproval: ${resolvedApprovalUrl}`;
+
+    const senderEmail =
+      typeof sender?.email === 'string' && sender.email.includes('@')
+        ? sender.email.trim()
+        : '';
+    const senderDisplayName = sender?.name
+      ? String(sender.name).trim()
+      : 'SUMINO AAPICO QMS DCC';
+    const senderRoleLine = [sender?.position, sender?.department].filter(Boolean).join(' / ') || sender?.role || 'QMS Portal';
+
+    let deliveryMode: 'smtp' | 'recorded' = 'recorded';
+    const smtpHost = process.env.SMTP_HOST;
+    const smtpPort = parseInt(process.env.SMTP_PORT || '587', 10);
+    const smtpUser = process.env.SMTP_USER;
+    const smtpPass = process.env.SMTP_PASS;
+    const smtpFrom = process.env.SMTP_FROM || smtpUser || senderEmail || 'qms-dcc@suminoaapico.com';
+    const effectiveReplyTo = senderEmail || smtpFrom;
+    const safeDisplayName = senderDisplayName.replace(/"/g, '');
+    const formattedFrom = senderEmail
+      ? `"${safeDisplayName} (${senderEmail})" <${smtpFrom}>`
+      : `"${safeDisplayName}" <${smtpFrom}>`;
+
+    const cardDarNo = darDetails?.darNo || darNo || 'QMS-NOTICE';
+    const cardDocNo = darDetails?.docNo || '-';
+    const cardDocName = darDetails?.docName || '-';
+    const cardDept = darDetails?.deptLabel || [darDetails?.department, darDetails?.section].filter(Boolean).join(' / ') || '-';
+    const cardStatus = darDetails?.statusCombined || darDetails?.status || 'Pending Review';
+    const cardBadgeBg = /^#[0-9a-fA-F]{6}$/.test(darDetails?.badgeBg || '') ? darDetails.badgeBg : '#e0f2fe';
+    const cardBadgeText = /^#[0-9a-fA-F]{6}$/.test(darDetails?.badgeText || '') ? darDetails.badgeText : '#0369a1';
+    const cardBadgeBorder = /^#[0-9a-fA-F]{6}$/.test(darDetails?.badgeBorder || '') ? darDetails.badgeBorder : '#7dd3fc';
+    const cardDetailsText = darDetails?.details || '-';
+    const cardSignature = sender?.signatureText
+      ? String(sender.signatureText)
+      : `Best Regards,\n${senderDisplayName}\n(${senderRoleLine})\nSUMINO AAPICO (Thailand) CO., LTD.\nEmail: ${effectiveReplyTo}`;
+
+    const flexHtmlEmail = `
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /></head>
+<body style="margin:0;padding:24px 12px;background-color:#f0f9ff;font-family:'Segoe UI',Tahoma,Arial,sans-serif;color:#0f172a;">
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:620px;margin:0 auto;">
+    <tr>
+      <td>
+        <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#ffffff;border:1px solid #bae6fd;border-radius:16px;overflow:hidden;box-shadow:0 4px 18px rgba(2,132,199,0.08);">
+          <!-- Flex Header -->
+          <tr>
+            <td style="background:linear-gradient(135deg,#0369a1,#0284c7);background-color:#0369a1;padding:20px 24px;color:#ffffff;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+                <tr>
+                  <td style="font-size:11px;font-weight:700;letter-spacing:0.8px;text-transform:uppercase;color:#bae6fd;">
+                    SUMINO AAPICO QMS • DAR ONLINE SYSTEM
+                  </td>
+                  <td align="right">
+                    <span style="display:inline-block;background:rgba(255,255,255,0.18);color:#ffffff;font-family:Consolas,monospace;font-size:11px;font-weight:700;padding:4px 10px;border-radius:6px;">
+                      ${escapeHtml(String(cardDarNo))}
+                    </span>
+                  </td>
+                </tr>
+              </table>
+              <h1 style="margin:8px 0 0 0;font-size:18px;line-height:1.35;font-weight:800;color:#ffffff;">
+                แจ้งเตือนคำร้องขอดำเนินการด้านเอกสาร (DAR)
+              </h1>
+              <div style="margin-top:3px;font-size:12px;color:#e0f2fe;">
+                Document Action Request Notification
+              </div>
+            </td>
+          </tr>
+
+          <!-- Greeting & Status Pill -->
+          <tr>
+            <td style="padding:20px 24px 12px 24px;">
+              <p style="margin:0 0 14px 0;font-size:13px;line-height:1.6;color:#334155;">
+                เรียน ผู้ที่เกี่ยวข้องทุกท่าน / Dear All Stakeholders,<br />
+                ระบบควบคุมเอกสารคุณภาพ QMS ขอแจ้งรายละเอียดคำร้องด้านเอกสารเพื่อโปรดตรวจสอบและดำเนินการ:
+              </p>
+
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:4px 16px;">
+                <tr>
+                  <td style="padding:10px 0;border-bottom:1px solid #e2e8f0;font-size:12px;color:#64748b;font-weight:600;width:42%;">
+                    สถานะปัจจุบัน / Status
+                  </td>
+                  <td align="right" style="padding:10px 0;border-bottom:1px solid #e2e8f0;">
+                    <span style="display:inline-block;background-color:${cardBadgeBg};color:${cardBadgeText};border:1px solid ${cardBadgeBorder};font-size:11px;font-weight:700;padding:4px 10px;border-radius:999px;">
+                      ${escapeHtml(String(cardStatus))}
+                    </span>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:9px 0;border-bottom:1px solid #e2e8f0;font-size:12px;color:#64748b;font-weight:600;">
+                    เลขที่คำร้อง (DAR No.)
+                  </td>
+                  <td align="right" style="padding:9px 0;border-bottom:1px solid #e2e8f0;font-family:Consolas,monospace;font-size:12.5px;font-weight:700;color:#0f172a;">
+                    ${escapeHtml(String(cardDarNo))}
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:9px 0;border-bottom:1px solid #e2e8f0;font-size:12px;color:#64748b;font-weight:600;">
+                    หมายเลขเอกสาร (Doc No.)
+                  </td>
+                  <td align="right" style="padding:9px 0;border-bottom:1px solid #e2e8f0;font-family:Consolas,monospace;font-size:12.5px;font-weight:700;color:#0369a1;">
+                    ${escapeHtml(String(cardDocNo))}
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:9px 0;border-bottom:1px solid #e2e8f0;font-size:12px;color:#64748b;font-weight:600;">
+                    ชื่อเอกสาร (Doc Name)
+                  </td>
+                  <td align="right" style="padding:9px 0;border-bottom:1px solid #e2e8f0;font-size:12.5px;font-weight:700;color:#0f172a;">
+                    ${escapeHtml(String(cardDocName))}
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding:9px 0;font-size:12px;color:#64748b;font-weight:600;">
+                    ฝ่าย / แผนก (Department)
+                  </td>
+                  <td align="right" style="padding:9px 0;font-size:12.5px;font-weight:600;color:#334155;">
+                    ${escapeHtml(String(cardDept))}
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Details Highlight Box -->
+              <div style="margin-top:14px;background-color:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;padding:12px 14px;">
+                <div style="font-size:11px;font-weight:700;color:#0369a1;text-transform:uppercase;margin-bottom:4px;">
+                  รายละเอียด / Details
+                </div>
+                <div style="font-size:12.5px;line-height:1.55;color:#1e293b;white-space:pre-line;">
+                  ${escapeHtml(String(cardDetailsText))}
+                </div>
+              </div>
+
+              ${
+                customNote
+                  ? `<div style="margin-top:12px;background-color:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:10px 14px;font-size:12px;color:#78350f;">
+                      <strong>หมายเหตุเพิ่มเติม / Note:</strong> ${escapeHtml(String(customNote))}
+                    </div>`
+                  : ''
+              }
+            </td>
+          </tr>
+
+          <!-- Action Buttons Section -->
+          <tr>
+            <td style="padding:8px 24px 20px 24px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+                <tr>
+                  <td align="center" style="padding-bottom:10px;">
+                    <a href="${escapeHtml(resolvedApprovalUrl)}" target="_blank" rel="noreferrer" style="display:block;width:100%;box-sizing:border-box;background-color:#059669;color:#ffffff;text-decoration:none;font-weight:700;font-size:13px;padding:12px 18px;border-radius:10px;text-align:center;">
+                      ✓ กดเข้าหน้าอนุมัติเอกสาร / Approve Document
+                    </a>
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+                      <tr>
+                        <td width="49%" style="padding-right:5px;">
+                          <a href="${escapeHtml(resolvedSystemUrl)}" target="_blank" rel="noreferrer" style="display:block;box-sizing:border-box;background-color:#0284c7;color:#ffffff;text-decoration:none;font-weight:700;font-size:12px;padding:10px 12px;border-radius:10px;text-align:center;">
+                            เปิดดูคำร้องเอกสาร / View Request
+                          </a>
+                        </td>
+                        <td width="49%" style="padding-left:5px;">
+                          <a href="${escapeHtml(resolvedPortalUrl)}" target="_blank" rel="noreferrer" style="display:block;box-sizing:border-box;background-color:#ffffff;color:#0369a1;border:1px solid #7dd3fc;text-decoration:none;font-weight:700;font-size:12px;padding:9px 12px;border-radius:10px;text-align:center;">
+                            เข้าสู่ระบบ / Portal Login
+                          </a>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Signature Footer -->
+          <tr>
+            <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:16px 24px;">
+              <div style="font-size:11.5px;line-height:1.6;color:#475569;white-space:pre-line;">
+                ${escapeHtml(cardSignature)}
+              </div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+
+    if (smtpHost && smtpUser && smtpPass) {
+      try {
+        const transporter = nodemailer.createTransport({
+          host: smtpHost,
+          port: smtpPort,
+          secure: smtpPort === 465,
+          auth: { user: smtpUser, pass: smtpPass }
+        });
+
+        await transporter.sendMail({
+          from: formattedFrom,
+          replyTo: effectiveReplyTo,
+          to: uniqueEmails.join(', '),
+          subject: finalSubject,
+          text: finalMessage,
+          html: flexHtmlEmail
+        });
+        deliveryMode = 'smtp';
+      } catch (smtpErr: any) {
+        console.error('SMTP email dispatch error:', smtpErr);
+        return res.status(500).json({ error: 'SMTP dispatch failed: ' + smtpErr.message });
+      }
+    }
+
+    const timestamp = new Date().toISOString();
+    const auditEntry = {
+      id: generateServerUniqueId('log'),
+      timestamp,
+      userId: sender?.id || 'system',
+      username: sender?.username || 'SYSTEM',
+      role: sender?.role || 'DCC',
+      action: 'Send Stakeholder Email',
+      details: `[${cardDarNo}] ส่ง Flex Card จาก ${effectiveReplyTo} ถึง (${uniqueEmails.length} อีเมล: ${uniqueEmails.join(', ')}) เรื่อง "${finalSubject}" [${deliveryMode === 'smtp' ? 'SMTP Delivered' : 'Mail Queue Recorded'}]`,
+      ipAddress: '127.0.0.1'
+    };
+
+    dbState.audits.unshift(auditEntry);
+    saveDB();
+
+    if (isSupabaseOnline) {
+      try {
+        await supabaseCall('audit_logs', 'POST', mapAppAuditToDb(auditEntry));
+      } catch {
+        try {
+          await supabaseCall('audits', 'POST', mapAppAuditToDb(auditEntry));
+        } catch (err) {
+          console.warn('Non-blocking audit log save error after email send:', err);
+        }
+      }
+    }
+
+    const mailtoUrl = `mailto:${uniqueEmails.join(',')}?subject=${encodeURIComponent(finalSubject)}&body=${encodeURIComponent(finalMessage)}`;
+
+    res.json({
+      success: true,
+      mode: deliveryMode,
+      recipientCount: uniqueEmails.length,
+      recipients: uniqueEmails,
+      recipientNames: recipientNames || [],
+      timestamp,
+      mailtoUrl,
+      hasAttachment: false
+    });
   });
 
   // Serve static UI assets or connect Dev server middleware

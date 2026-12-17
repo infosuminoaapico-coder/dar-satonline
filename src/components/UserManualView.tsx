@@ -1,18 +1,18 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { 
-  ArrowLeft, 
-  BookOpen, 
-  UserCheck, 
-  FileText, 
-  Activity, 
-  CheckCircle2, 
-  Upload, 
-  ChevronRight, 
-  ShieldCheck, 
-  Smartphone, 
+import {
+  ArrowLeft,
+  BookOpen,
+  UserCheck,
+  FileText,
+  Activity,
+  CheckCircle2,
+  Upload,
+  ChevronRight,
+  ShieldCheck,
+  Smartphone,
   MousePointerClick,
-  Info
+  Mail
 } from 'lucide-react';
 
 interface UserManualViewProps {
@@ -26,78 +26,68 @@ export default function UserManualView({ onBack, lang }: UserManualViewProps) {
   const steps = [
     {
       id: 0,
-      titleTh: '1. การลงชื่อเข้าใช้งานระบบ (Login System)',
-      titleEng: '1. Accessing & Logging into the Portal',
-      icon: <UserCheck className="w-5 h-5 text-blue-500" />,
+      titleTh: '1. การลงชื่อเข้าใช้งานด้วยอีเมลองค์กร (Login System)',
+      titleJp: '1. 社内メールアドレスでのログイン方法',
+      icon: <UserCheck className="w-5 h-5 text-sky-600" />,
       contentTh: (
         <div className="space-y-4">
-          <p className="text-slate-300 leading-relaxed">
-            ท่านสามารถเข้าใช้งานระบบคลังควบคุมคุณภาพเอกสารและอนุมัติออนไลน์โดยใช้ข้อมูลระบุตัวตนของคุณตามขั้นตอนต่อไปนี้:
+          <p className="text-slate-600 text-xs leading-relaxed">
+            ท่านสามารถเข้าใช้งานระบบควบคุมเอกสารและอนุมัติออนไลน์โดยใช้อีเมลองค์กรตามขั้นตอนต่อไปนี้:
           </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
-            <div className="bg-slate-900/80 p-4 rounded-xl border border-slate-800">
-              <span className="text-blue-400 font-extrabold text-[10px] uppercase font-mono bg-blue-950/80 px-2 py-0.5 rounded-full">ขั้นตอนที่ 1</span>
-              <h4 className="text-white font-bold text-xs mt-2 mb-1">กรอกรหัสพนักงานพอร์ทัล</h4>
-              <p className="text-slate-400 text-[10.5px] leading-normal">
-                ระบุหมายเลขประจำตัวพนักงานขึ้นต้นด้วยตัวพิมพ์ใหญ่ (เช่น <code className="text-blue-300 font-mono font-bold">SAT0396</code> สำหรับเจ้าหน้าที่ DCC หรือ <code className="text-blue-300 font-mono font-bold">SAT0615</code> สำหรับ QMR) ลงในช่องรหัสพนักงาน
-              </p>
-            </div>
-            
-            <div className="bg-slate-900/80 p-4 rounded-xl border border-slate-800">
-              <span className="text-blue-400 font-extrabold text-[10px] uppercase font-mono bg-blue-950/80 px-2 py-0.5 rounded-full">ขั้นตอนที่ 2</span>
-              <h4 className="text-white font-bold text-xs mt-2 mb-1">รหัสผ่านสำหรับเริ่มต้นใช้งาน</h4>
-              <p className="text-slate-400 text-[10.5px] leading-normal">
-                หากเป็นการลงทะเบียนรอบแรก รหัสผ่านเริ่มต้นคือ <strong>"รหัสพนักงานของท่านเอง"</strong> เช่น หากรหัสพนักงานคือ SAT0396 รหัสผ่านเข้าครั้งแรกก็คือ SAT0396
+            <div className="bg-sky-50/70 p-4 rounded-xl border border-sky-200">
+              <div className="text-sky-700 font-bold text-xs mb-1">ขั้นตอนที่ 1 · กรอกอีเมลองค์กร</div>
+              <p className="text-slate-600 text-xs leading-relaxed">
+                ระบุอีเมลองค์กรของท่าน (เช่น <code className="text-sky-800 bg-white px-1.5 py-0.5 rounded border border-sky-200 font-mono">konishi.y@suminoaapico.com</code> หรือ <code className="text-sky-800 bg-white px-1.5 py-0.5 rounded border border-sky-200 font-mono">yenrude.b@suminoaapico.com</code>) ในช่องเข้าสู่ระบบ
               </p>
             </div>
 
-            <div className="bg-slate-900/80 p-4 rounded-xl border border-slate-800 col-span-1 md:col-span-2">
-              <span className="text-amber-400 font-extrabold text-[10px] uppercase font-mono bg-amber-950/80 px-2 py-0.5 rounded-full flex items-center gap-1 w-max">
-                <ShieldCheck className="w-3 h-3" /> ข้อกำหนดความปลอดภัยไอที ISO 9001:2015
-              </span>
-              <h4 className="text-white font-bold text-xs mt-2 mb-1">การเปลี่ยนรหัสผ่านบังคับในเซสชั่นแรก</h4>
-              <p className="text-slate-400 text-[10.5px] leading-normal">
-                ระบบจะนำท่านเข้าสู่ฟอร์มกำหนดรหัสผ่านใหม่ทันที (Force Password Reset) บังคับตั้งค่ารหัสโดย: ตัวอักษรอย่างน้อย 8 ตัว, มีตัวอักษรพิมพ์ใหญ่ (A-Z), ตัวเลข (0-9) และสัญลักษณ์พิเศษ (เช่น @, #, $, !) เพื่อความปลอดภัยสูงสุด
+            <div className="bg-sky-50/70 p-4 rounded-xl border border-sky-200">
+              <div className="text-sky-700 font-bold text-xs mb-1">ขั้นตอนที่ 2 · รหัสผ่านเริ่มต้น</div>
+              <p className="text-slate-600 text-xs leading-relaxed">
+                สำหรับการเข้าใช้งานครั้งแรก รหัสผ่านเริ่มต้นคือ <strong>รหัสพนักงานของท่าน</strong> (เช่น <code className="text-sky-800 bg-white px-1.5 py-0.5 rounded border border-sky-200 font-mono">SAT0xxx</code>)
               </p>
             </div>
-          </div>
-          <div className="p-3 bg-blue-950/40 border border-blue-900/40 rounded-xl text-slate-300 text-[11px] leading-relaxed flex gap-2">
-            <Info className="w-4 h-4 text-blue-400 shrink-0 mt-0.5" />
-            <span>
-              <strong>ผู้ใช้ทดสอบสำหรับการพิจารณา:</strong> สิทธิ์ QMR: <code className="text-sky-300 bg-slate-950 px-1 py-0.5 rounded font-mono">SAT0615</code> | สิทธิ์ DCC เจ้าหน้าที่ควบคุม: <code className="text-sky-300 bg-slate-950 px-1 py-0.5 rounded font-mono">SAT0396</code> | สิทธิ์หัวหน้างาน (Approver): <code className="text-sky-300 bg-slate-950 px-1 py-0.5 rounded font-mono">SAT0016</code>
-            </span>
+
+            <div className="bg-white p-4 rounded-xl border border-sky-200 col-span-1 md:col-span-2">
+              <div className="flex items-center gap-1.5 text-sky-800 font-bold text-xs mb-1">
+                <ShieldCheck className="w-4 h-4 text-sky-600" />
+                <span>การเปลี่ยนรหัสผ่านครั้งแรกและจดจำรหัสผ่าน</span>
+              </div>
+              <p className="text-slate-600 text-xs leading-relaxed">
+                เมื่อเข้าสู่ระบบครั้งแรก ระบบจะให้กำหนดรหัสผ่านใหม่ (อย่างน้อย 8 ตัวอักษร, มีตัวพิมพ์ใหญ่ A-Z, ตัวเลข 0-9 และอักขระพิเศษ) หลังจากเปลี่ยนแล้วระบบจะจดจำรหัสผ่านของท่านไว้ใช้ในครั้งถัดไปโดยไม่ต้องเปลี่ยนอีก ยกเว้นกรณีลืมรหัสผ่านสามารถกด Reset Password เพื่อแจ้งแอดมินได้
+              </p>
+            </div>
           </div>
         </div>
       ),
-      contentEng: (
+      contentJp: (
         <div className="space-y-4">
-          <p className="text-slate-300 leading-relaxed">
-            Securely access the online quality system dashboard following these initial security steps:
+          <p className="text-slate-600 text-xs leading-relaxed">
+            社内メールアドレスを使用してオンラインQMSポータルへ安全にログインする手順です：
           </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
-            <div className="bg-slate-900/80 p-4 rounded-xl border border-slate-800">
-              <span className="text-blue-400 font-extrabold text-[10px] uppercase font-mono bg-blue-950/80 px-2 py-0.5 rounded-full">Step 1</span>
-              <h4 className="text-white font-bold text-xs mt-2 mb-1">Employee ID Credentials</h4>
-              <p className="text-slate-400 text-[10.5px] leading-normal">
-                Type your corporate employee identification sequence in capital letters (e.g., <code className="text-blue-300 font-mono font-bold">SAT0396</code> for DCC agent or <code className="text-blue-300 font-mono font-bold">SAT0615</code> for QMR).
-              </p>
-            </div>
-            
-            <div className="bg-slate-900/80 p-4 rounded-xl border border-slate-800">
-              <span className="text-blue-400 font-extrabold text-[10px] uppercase font-mono bg-blue-950/80 px-2 py-0.5 rounded-full">Step 2</span>
-              <h4 className="text-white font-bold text-xs mt-2 mb-1">Default Initial Password</h4>
-              <p className="text-slate-400 text-[10.5px] leading-normal">
-                If logging in for the first time, your password is identical to your **Employee ID**. (e.g., if ID is SAT0396, the default password is also SAT0396).
+            <div className="bg-sky-50/70 p-4 rounded-xl border border-sky-200">
+              <div className="text-sky-700 font-bold text-xs mb-1">ステップ 1 · 社内メールアドレス</div>
+              <p className="text-slate-600 text-xs leading-relaxed">
+                ご登録の社内メールアドレス（例: <code className="text-sky-800 bg-white px-1.5 py-0.5 rounded border border-sky-200 font-mono">konishi.y@suminoaapico.com</code>）を入力します。
               </p>
             </div>
 
-            <div className="bg-slate-900/80 p-4 rounded-xl border border-slate-800 col-span-1 md:col-span-2">
-              <span className="text-amber-400 font-extrabold text-[10px] uppercase font-mono bg-amber-950/80 px-2 py-0.5 rounded-full flex items-center gap-1 w-max">
-                <ShieldCheck className="w-3 h-3" /> ISO 9001 Network Security Compliance
-              </span>
-              <h4 className="text-white font-bold text-xs mt-2 mb-1">Mandatory First-Time Password Reset</h4>
-              <p className="text-slate-400 text-[10.5px] leading-normal">
-                The portal automatically forwards you to the password reset form. Your new passphrase must be at least 8 characters long, containing 1 uppercase (A-Z), 1 numeric digit (0-9), and 1 special symbol (e.g., @, #, $, !).
+            <div className="bg-sky-50/70 p-4 rounded-xl border border-sky-200">
+              <div className="text-sky-700 font-bold text-xs mb-1">ステップ 2 · 初期パスワード</div>
+              <p className="text-slate-600 text-xs leading-relaxed">
+                初回ログイン時のパスワードは、ご自身の <strong>社員番号（SAT0xxx）</strong> と同じです。
+              </p>
+            </div>
+
+            <div className="bg-white p-4 rounded-xl border border-sky-200 col-span-1 md:col-span-2">
+              <div className="flex items-center gap-1.5 text-sky-800 font-bold text-xs mb-1">
+                <ShieldCheck className="w-4 h-4 text-sky-600" />
+                <span>初回パスワード変更と設定保持</span>
+              </div>
+              <p className="text-slate-600 text-xs leading-relaxed">
+                初回ログイン時のみ、8文字以上・英大文字・数字・記号を含む新しいパスワードを設定します。一度変更すると次回以降は再設定不要です。忘れた場合は「Reset Password」から管理者へリセット申請を行ってください。
               </p>
             </div>
           </div>
@@ -106,63 +96,60 @@ export default function UserManualView({ onBack, lang }: UserManualViewProps) {
     },
     {
       id: 1,
-      titleTh: '2. การระบุโปรไฟล์และอัปโหลดลายเซ็นดิจิทัล (Digital Signature)',
-      titleEng: '2. Profile Settings & Uploading Digital Signatures',
-      icon: <Upload className="w-5 h-5 text-emerald-500" />,
+      titleTh: '2. การอัปโหลดลายเซ็นดิจิทัล (Digital Signature)',
+      titleJp: '2. プロフィール設定・電子署名の登録',
+      icon: <Upload className="w-5 h-5 text-sky-600" />,
       contentTh: (
         <div className="space-y-4">
-          <p className="text-slate-300 leading-relaxed">
-            สิทธิ์ดิจิทัลและการลงนามอนุมัติจำต้องระบุรูปลายมือชื่ออิเล็กทรอนิกส์ในพอร์ทัลก่อนยื่นหรืออนุมัติเอกสาร DAR:
+          <p className="text-slate-600 text-xs leading-relaxed">
+            พนักงานสามารถตั้งค่าลายเซ็นดิจิทัลไว้ในโปรไฟล์ส่วนตัวเพื่อใช้ลงนามในเอกสาร DAR อัตโนมัติได้ 2 วิธี:
           </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
-            <div className="bg-slate-900/80 p-4 rounded-xl border border-slate-800">
-              <span className="text-emerald-400 font-extrabold text-[10px] uppercase font-mono bg-emerald-950/80 px-2 py-0.5 rounded-full flex items-center gap-1 w-max">
-                <MousePointerClick className="w-3 h-3" /> วิธีวาดลายมือชื่อด้วยบอร์ดพอร์ตรูปภาพ
-              </span>
-              <h4 className="text-white font-bold text-xs mt-2 mb-1">เริ่มวาดลายนามด้วยตนเอง</h4>
-              <p className="text-slate-400 text-[10.5px] leading-normal">
-                เข้าสู่เมนู <strong>"ข้อมูลโปรไฟล์ส่วนตัว" (Profile)</strong> จากนั้นกดปุ่ม <strong>"เริ่มวาดลายมือชื่อ"</strong> และลากพู่กันเพื่อวาดลายเซ็นสดของคุณบนหน้าจอ จากนั้นกดบันทึกใช้งานโดยตรง
+            <div className="bg-sky-50/70 p-4 rounded-xl border border-sky-200">
+              <div className="flex items-center gap-1.5 text-sky-700 font-bold text-xs mb-1">
+                <MousePointerClick className="w-4 h-4 text-sky-600" />
+                <span>วิธีที่ 1 · วาดลายเซ็นบนหน้าจอ</span>
+              </div>
+              <p className="text-slate-600 text-xs leading-relaxed">
+                ไปที่เมนู <strong>"โปรไฟล์ & ลายเซ็นส่วนตัว"</strong> แล้วใช้เมาส์หรือหน้าจอสัมผัสวาดลายเซ็นของท่าน จากนั้นกดบันทึก
               </p>
             </div>
 
-            <div className="bg-slate-900/80 p-4 rounded-xl border border-slate-800">
-              <span className="text-emerald-400 font-extrabold text-[10px] uppercase font-mono bg-emerald-950/80 px-2 py-0.5 rounded-full flex items-center gap-1 w-max">
-                <Smartphone className="w-3 h-3" /> วิธีใหม่: อัปโหลดรูปลายเซ็นโดยตรง
-              </span>
-              <h4 className="text-white font-bold text-xs mt-2 mb-1">โหลดไฟล์รูปถ่ายลายเซ็นพนักงาน</h4>
-              <p className="text-slate-400 text-[10.5px] leading-normal">
-                หากมีรูปลายเซ็นจากโทรศัพท์มือถือ หรือกระดาษที่เซ็นจริงแล้วแสกน สามารถกดปุ่ม <strong>"อัปโหลดรูปลายเซ็น"</strong> เพื่อสวมรูปภาพ (.png, .jpg, .svg) ลายเซ็นให้คมชัดและดูดีที่สุดในระบบได้ทันที
+            <div className="bg-sky-50/70 p-4 rounded-xl border border-sky-200">
+              <div className="flex items-center gap-1.5 text-sky-700 font-bold text-xs mb-1">
+                <Smartphone className="w-4 h-4 text-sky-600" />
+                <span>วิธีที่ 2 · อัปโหลดรูปลายเซ็น</span>
+              </div>
+              <p className="text-slate-600 text-xs leading-relaxed">
+                กดปุ่ม <strong>"อัปโหลดรูปลายเซ็น"</strong> เพื่อเลือกไฟล์ภาพลายเซ็น (.png, .jpg) จากคอมพิวเตอร์หรือมือถือ ระบบจะจัดเก็บและนำไปใช้ลงนามทันที
               </p>
             </div>
-          </div>
-          <div className="p-3.5 bg-emerald-950/20 border border-emerald-900/30 rounded-xl text-slate-300 text-[11px] leading-relaxed">
-            💡 ลายเซ็นส่วนตัวพนักงานจะถูกผูกกับระบบฐานข้อมูลคลาวด์และใช้งานในการลงลายเซ็นอนุมัติฟอร์ม DAR ในขั้นตอนต่างๆ โดยอัตโนมัติอย่างถูกต้อง
           </div>
         </div>
       ),
-      contentEng: (
+      contentJp: (
         <div className="space-y-4">
-          <p className="text-slate-300 leading-relaxed">
-            Your e-Signature is critical for workflow approvals. You can register your signature in two primary ways:
+          <p className="text-slate-600 text-xs leading-relaxed">
+            電子承認ワークフローで使用する署名は、次の2通りの方法で登録できます：
           </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
-            <div className="bg-slate-900/80 p-4 rounded-xl border border-slate-800">
-              <span className="text-emerald-400 font-extrabold text-[10px] uppercase font-mono bg-emerald-950/80 px-2 py-0.5 rounded-full flex items-center gap-1 w-max">
-                <MousePointerClick className="w-3 h-3" /> Method A: Draw Directly
-              </span>
-              <h4 className="text-white font-bold text-xs mt-2 mb-1">Canvas Drawing Tool</h4>
-              <p className="text-slate-400 text-[10.5px] leading-normal">
-                Navigate to <strong>"Profile Details"</strong> screen. Click <strong>"Draw Digital Sign"</strong>, use your mouse pointer, tablet stylus, or mobile touchscreen to write, and save.
+            <div className="bg-sky-50/70 p-4 rounded-xl border border-sky-200">
+              <div className="flex items-center gap-1.5 text-sky-700 font-bold text-xs mb-1">
+                <MousePointerClick className="w-4 h-4 text-sky-600" />
+                <span>方法A · 画面上に直接手書き</span>
+              </div>
+              <p className="text-slate-600 text-xs leading-relaxed">
+                <strong>「プロフィール・署名設定」</strong> 画面を開き、マウスやタッチ画面で署名を描いて保存します。
               </p>
             </div>
 
-            <div className="bg-slate-900/80 p-4 rounded-xl border border-slate-800">
-              <span className="text-emerald-400 font-extrabold text-[10px] uppercase font-mono bg-emerald-950/80 px-2 py-0.5 rounded-full flex items-center gap-1 w-max">
-                <Smartphone className="w-3 h-3" /> Method B: Upload Image File
-              </span>
-              <h4 className="text-white font-bold text-xs mt-2 mb-1">Scan or Photo Upload</h4>
-              <p className="text-slate-400 text-[10.5px] leading-normal">
-                Alternatively, prepare a photographed signature on white paper. Click <strong>"Upload Signature Image"</strong> in your profile, pick the file (.png or .jpg), and update to use it.
+            <div className="bg-sky-50/70 p-4 rounded-xl border border-sky-200">
+              <div className="flex items-center gap-1.5 text-sky-700 font-bold text-xs mb-1">
+                <Smartphone className="w-4 h-4 text-sky-600" />
+                <span>方法B · 署名画像のアップロード</span>
+              </div>
+              <p className="text-slate-600 text-xs leading-relaxed">
+                <strong>「署名画像をアップロード」</strong> ボタンから画像ファイル（PNG/JPG）を選択して登録できます。
               </p>
             </div>
           </div>
@@ -171,76 +158,64 @@ export default function UserManualView({ onBack, lang }: UserManualViewProps) {
     },
     {
       id: 2,
-      titleTh: '3. การเขียนและส่งเอกสารฟอร์มดำเนินการ (Create DAR Request)',
-      titleEng: '3. Writing and Filing a DAR Form Request',
-      icon: <FileText className="w-5 h-5 text-indigo-500" />,
+      titleTh: '3. การสร้างเอกสาร DAR และติ๊กส่งอีเมลผู้เกี่ยวข้อง',
+      titleJp: '3. DAR申請書作成と関係者メール通知',
+      icon: <FileText className="w-5 h-5 text-sky-600" />,
       contentTh: (
         <div className="space-y-4">
-          <p className="text-slate-300 leading-relaxed">
-            ผู้ปฏิบัติงานที่ต้องการแจ้งดำเนินการ ขึ้นทะเบียนพอร์ทัล, ปรับปรุง, ยกเลิก หรือพิมพ์เอกสารควบคุมคุณภาพ ดำเนินการตามคู่มือนี้:
+          <p className="text-slate-600 text-xs leading-relaxed">
+            ขั้นตอนการสร้างแบบฟอร์มขอดำเนินการด้านเอกสาร (DAR) และการแจ้งเตือนอีเมลไปยังผู้ที่เกี่ยวข้อง:
           </p>
-          <div className="space-y-2 text-slate-300 text-[11px]">
-            <div className="flex items-start gap-2">
-              <span className="bg-slate-800 text-white font-mono w-5 h-5 rounded-full flex items-center justify-center font-bold text-[10px] shrink-0">1</span>
+          <div className="space-y-2.5 text-slate-700 text-xs">
+            <div className="flex items-start gap-2.5 bg-sky-50/50 p-3 rounded-xl border border-sky-100">
+              <span className="bg-sky-600 text-white font-mono w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0">1</span>
               <div>
-                <strong>คลิกเริ่มคำขอใหม่:</strong> กดปุ่ม <span className="bg-[#0f172a] text-xs text-white border border-slate-800 px-2 py-0.5 rounded-md font-bold">+ สร้างคำร้อง DARใหม่</span> ที่หัวข้อด้านขวาบนของระบบ
-              </div>
-            </div>
-            
-            <div className="flex items-start gap-2">
-              <span className="bg-slate-800 text-white font-mono w-5 h-5 rounded-full flex items-center justify-center font-bold text-[10px] shrink-0">2</span>
-              <div>
-                <strong>กรอกรายละเอียดวัตถุประสงค์ (Objectives):</strong> ระบุว่าท่านกำลังขอดำเนินการเรื่องใด เช่น <span className="text-emerald-400">ขึ้นทะเบียนใหม่ (New Register)</span>, <span className="text-blue-400">แก้ไขปรับปรุง (Revised)</span>, หรือขอ <span className="text-rose-400">ยกเลิกเอกสาร (Cancelled)</span>
+                <strong>สร้างใบคำขอใหม่:</strong> กดปุ่ม <strong>+ สร้างคำร้อง DAR ใหม่</strong> ระบบจะดึงข้อมูลแผนกและช่อง <strong>Section</strong> จากคอลัมน์ Division ของผู้ใช้งานให้อัตโนมัติ
               </div>
             </div>
 
-            <div className="flex items-start gap-2">
-              <span className="bg-slate-800 text-white font-mono w-5 h-5 rounded-full flex items-center justify-center font-bold text-[10px] shrink-0">3</span>
+            <div className="flex items-start gap-2.5 bg-sky-50/50 p-3 rounded-xl border border-sky-100">
+              <span className="bg-sky-600 text-white font-mono w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0">2</span>
               <div>
-                <strong>ผูกข้อมูลแผนก (Division Auto-Pull):</strong> ระบบจะดึงแผนกและชื่อหน่วยงานต้นสังกัด <span className="text-sky-300">"Division / Section"</span> ของท่านจากรหัสล็อกอินโดยอัตโนมัติ เพื่อกระจายส่งสลักชื่อในฝ่ายได้ถูกต้องแม่นยำ
+                <strong>กรอกรายละเอียดเอกสาร:</strong> เลือกวัตถุประสงค์ ประเภทเอกสาร กรอกรหัสเอกสาร ชื่อเอกสาร และรายละเอียดการเปลี่ยนแปลง พร้อมตารางแจกจ่ายแผนกที่เกี่ยวข้อง
               </div>
             </div>
 
-            <div className="flex items-start gap-2">
-              <span className="bg-slate-800 text-white font-mono w-5 h-5 rounded-full flex items-center justify-center font-bold text-[10px] shrink-0">4</span>
-              <div>
-                <strong>กำหนดคุณสมบัติเอกสารและอัปโหลด:</strong> เขียนความสอดคล้อง หมายเลขเอกสารควบคุม, ชื่อเอกสาร ISO, ระเบียบการแก้ไข, ยืนยันการส่ง และตรวจทานข้อมูล ก่อนส่งเรื่องต่อทีมตรวจสอบกลาง
+            <div className="flex items-start gap-2.5 bg-sky-50/50 p-3 rounded-xl border border-sky-100">
+              <span className="bg-sky-600 text-white font-mono w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0">3</span>
+              <div className="flex items-start gap-1.5">
+                <div>
+                  <strong className="inline-flex items-center gap-1"><Mail className="w-3.5 h-3.5 text-sky-600" /> ติ๊กและส่งอีเมลถึงผู้เกี่ยวข้อง:</strong> เลือกติ๊กถูก (Checkbox) รายชื่อผู้ที่เกี่ยวข้องในหน่วยงานหรือผู้อนุมัติที่ต้องการแจ้ง จากนั้นกดปุ่ม <strong>ส่งอีเมล์แจ้งเตือนผู้ที่เลือก</strong> หรือเปิดส่งผ่านโปรแกรมอีเมลได้ทันที
+                </div>
               </div>
             </div>
           </div>
         </div>
       ),
-      contentEng: (
+      contentJp: (
         <div className="space-y-4">
-          <p className="text-slate-300 leading-relaxed">
-            In order to request Registering, Revising, or Cancelling any controlled standard documents:
+          <p className="text-slate-600 text-xs leading-relaxed">
+            DAR文書処置申請書の作成および関係者へのメール通知手順：
           </p>
-          <div className="space-y-2 text-slate-300 text-[11px]">
-            <div className="flex items-start gap-2">
-              <span className="bg-slate-800 text-white font-mono w-5 h-5 rounded-full flex items-center justify-center font-bold text-[10px] shrink-0">1</span>
+          <div className="space-y-2.5 text-slate-700 text-xs">
+            <div className="flex items-start gap-2.5 bg-sky-50/50 p-3 rounded-xl border border-sky-100">
+              <span className="bg-sky-600 text-white font-mono w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0">1</span>
               <div>
-                <strong>Inception:</strong> Click the <span className="bg-slate-800 px-1.5 py-0.5 text-white rounded font-bold">+ Create DAR Form</span> button at the top header list.
-              </div>
-            </div>
-            
-            <div className="flex items-start gap-2">
-              <span className="bg-slate-800 text-white font-mono w-5 h-5 rounded-full flex items-center justify-center font-bold text-[10px] shrink-0">2</span>
-              <div>
-                <strong>Task Objectives:</strong> Select the primary focus: <span className="text-emerald-400 font-bold">New Register</span>, <span className="text-blue-400 font-bold">Revised</span>, or <span className="text-rose-400 font-bold">Cancelled</span>.
+                <strong>新規申請作成：</strong>「+ Create DAR Form」をクリックすると、所属部門とSection欄にユーザーのDivision情報が自動入力されます。
               </div>
             </div>
 
-            <div className="flex items-start gap-2">
-              <span className="bg-slate-800 text-white font-mono w-5 h-5 rounded-full flex items-center justify-center font-bold text-[10px] shrink-0">3</span>
+            <div className="flex items-start gap-2.5 bg-sky-50/50 p-3 rounded-xl border border-sky-100">
+              <span className="bg-sky-600 text-white font-mono w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0">2</span>
               <div>
-                <strong>Division Pull-back:</strong> The app automates pulling your registered department column <span className="text-sky-300">"Division / Section"</span> based on active login records.
+                <strong>文書情報の入力：</strong>申請目的・文書種別・文書番号・変更詳細および配布先部数を入力します。
               </div>
             </div>
 
-            <div className="flex items-start gap-2">
-              <span className="bg-slate-800 text-white font-mono w-5 h-5 rounded-full flex items-center justify-center font-bold text-[10px] shrink-0">4</span>
+            <div className="flex items-start gap-2.5 bg-sky-50/50 p-3 rounded-xl border border-sky-100">
+              <span className="bg-sky-600 text-white font-mono w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] shrink-0">3</span>
               <div>
-                <strong>Parameters & Submission:</strong> Outline the document code, title, and review checklist layout before hitting upload to pass it down the pipeline.
+                <strong>関係者チェック＆メール通知：</strong>関連社員を一覧からチェック選択し、「選択した関係者へメール通知」ボタンで一括送信できます。
               </div>
             </div>
           </div>
@@ -249,104 +224,68 @@ export default function UserManualView({ onBack, lang }: UserManualViewProps) {
     },
     {
       id: 3,
-      titleTh: '4. การติดตามและคำอธิบายสถานะการอนุมัติ (Workflow Tracker)',
-      titleEng: '4. Tracking Document Progress Steps & Statuses',
-      icon: <Activity className="w-5 h-5 text-amber-500" />,
+      titleTh: '4. การดูสถานะการดำเนินการแต่ละขั้นตอน (Workflow Tracker)',
+      titleJp: '4. 承認ステータス・進捗の確認方法',
+      icon: <Activity className="w-5 h-5 text-sky-600" />,
       contentTh: (
         <div className="space-y-4">
-          <p className="text-slate-300 leading-relaxed">
-            ท่านสามารถติดตามเอกสารที่ยื่นว่าอยู่ในขั้นตอนใด โดยดูที่แผนผังสีของสัญลักษณ์สถานะ (Badge Workflow Status):
+          <p className="text-slate-600 text-xs leading-relaxed">
+            ท่านสามารถดูได้ทันทีว่าเอกสารที่ยื่นคำขอไว้ดำเนินงานถึงขั้นตอนใดแล้วในหน้า <strong>แดชบอร์ด</strong> และ <strong>รายการคำขอของฉัน</strong>:
           </p>
-          
-          <div className="space-y-2 border-l-2 border-slate-800 pl-4">
-            <div className="text-[11px] leading-tight">
-              <span className="inline-block bg-yellow-950/60 text-yellow-300 border border-yellow-800 px-2 py-0.5 rounded-full font-bold mr-2 text-[10px]">
-                รอหัวหน้าแผนกอนุมัติ
-              </span>
-              <p className="inline text-slate-400">
-                | เอกสารส่งออกจากผู้ร่างเรื่องเรียบร้อย ปลายทางอยู่ระหว่างรอหัวหน้างานคนตรวจอนุมัติขั้นแรก
-              </p>
+
+          <div className="space-y-2.5 text-xs">
+            <div className="p-3 bg-sky-50/60 border border-sky-200 rounded-xl flex items-center justify-between gap-3">
+              <span className="font-bold text-amber-700 shrink-0">1. รอหัวหน้าแผนกอนุมัติ</span>
+              <span className="text-slate-600">ผู้ร้องขอยื่นเรื่องแล้ว อยู่ระหว่างรอหัวหน้าแผนกตรวจสอบและลงนาม (Checked by)</span>
             </div>
 
-            <div className="text-[11px] leading-tight">
-              <span className="inline-block bg-violet-950/60 text-violet-300 border border-violet-800 px-2 py-0.5 rounded-full font-bold mr-2 text-[10px]">
-                รอ DCC ตรวจสอบความถูกต้อง
-              </span>
-              <p className="inline text-slate-400">
-                | เจ้าหน้าที่ควบคุมศูนย์ DCC ได้รับเรื่องกำลังตรวจสอบจุดตัด Checklist เอกสาร (Format, Document No.)
-              </p>
+            <div className="p-3 bg-sky-50/60 border border-sky-200 rounded-xl flex items-center justify-between gap-3">
+              <span className="font-bold text-indigo-700 shrink-0">2. รอ DCC ตรวจสอบ</span>
+              <span className="text-slate-600">เจ้าหน้าที่ DCC กำลังตรวจทาน Checklist หมายเลขเอกสารและ Revision</span>
             </div>
 
-            <div className="text-[11px] leading-tight">
-              <span className="inline-block bg-sky-950/60 text-sky-300 border border-sky-800 px-2 py-0.5 rounded-full font-bold mr-2 text-[10px]">
-                รอ QMR อนุมัติขั้นสุดท้าย
-              </span>
-              <p className="inline text-slate-400">
-                | เอกสารผ่านข้อดีซีซี ครบถ้วน รอตัวแทนนามจัดการ QMR เซ็นอนุมัติผ่านระบบดิจิทัลเพื่อปล่อยใช้งานจริง
-              </p>
+            <div className="p-3 bg-sky-50/60 border border-sky-200 rounded-xl flex items-center justify-between gap-3">
+              <span className="font-bold text-sky-700 shrink-0">3. รอ QMR อนุมัติขั้นสุดท้าย</span>
+              <span className="text-slate-600">ผ่าน DCC เรียบร้อย รอตัวแทนฝ่ายบริหาร QMR ลงนามประกาศใช้</span>
             </div>
 
-            <div className="text-[11px] leading-tight">
-              <span className="inline-block bg-emerald-950/60 text-emerald-300 border border-emerald-800 px-2 py-0.5 rounded-full font-bold mr-2 text-[10px]">
-                เอกสารประกาศใช้สมบูรณ์
-              </span>
-              <p className="inline text-slate-400">
-                | อนุมัติเสร็จสมบูรณ์ สามารถแจกจ่าย (Distributing) หรือเข้าสู่สิทธิ์การพิมพ์สำเนาควบคุมตามกำหนดแผนก
-              </p>
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-3">
+              <span className="font-bold text-emerald-700 shrink-0">4. เอกสารประกาศใช้สมบูรณ์</span>
+              <span className="text-slate-600">อนุมัติเสร็จสมบูรณ์ พร้อมแจกจ่ายและคำนวณวันบังคับใช้ (Effective Date) แล้ว</span>
             </div>
 
-            <div className="text-[11px] leading-tight">
-              <span className="inline-block bg-rose-950/60 text-rose-300 border border-rose-800 px-2 py-0.5 rounded-full font-bold mr-2 text-[10px]">
-                ไม่อนุมัติ / ให้ส่งกลับแก้ไข
-              </span>
-              <p className="inline text-slate-400">
-                | มีข้อมูลต้องการอัปเดต โดยผู้ตรวจทานจะแนบลายเซ็นคืนสิทธิ์และแทรกเหตุผลการตีกลับ พนักงานสามารถกดเข้าไปแก้ไขฟอร์มเดิมได้โดยไม่ต้องสร้างใหม่
-              </p>
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-center justify-between gap-3">
+              <span className="font-bold text-rose-700 shrink-0">ส่งกลับแก้ไข / ไม่อนุมัติ</span>
+              <span className="text-slate-600">ผู้ตรวจระบุความเห็นตีกลับ สามารถกดแก้ไขแบบฟอร์มเดิมแล้วยื่นส่งใหม่ได้</span>
             </div>
           </div>
         </div>
       ),
-      contentEng: (
+      contentJp: (
         <div className="space-y-4">
-          <p className="text-slate-300 leading-relaxed">
-            Monitor and audit document queues using our real-time color badge indicator matrix:
+          <p className="text-slate-600 text-xs leading-relaxed">
+            申請したDARが現在どの承認段階にあるかは、ダッシュボードおよびマイリクエスト画面で確認できます：
           </p>
-          
-          <div className="space-y-2 border-l-2 border-slate-800 pl-4">
-            <div className="text-[11px] leading-tight">
-              <span className="inline-block bg-yellow-950/60 text-yellow-300 border border-yellow-800 px-2 py-0.5 rounded-full font-bold mr-2 text-[10px]">
-                Pending Approver
-              </span>
-              <p className="inline text-slate-400">
-                | Assigned department supervisor must sign verifying the purpose is business-justified.
-              </p>
+
+          <div className="space-y-2.5 text-xs">
+            <div className="p-3 bg-sky-50/60 border border-sky-200 rounded-xl flex items-center justify-between gap-3">
+              <span className="font-bold text-amber-700 shrink-0">1. 部門承認待ち</span>
+              <span className="text-slate-600">申請書提出済み。部門上長による確認・署名待ちの状態です。</span>
             </div>
 
-            <div className="text-[11px] leading-tight">
-              <span className="inline-block bg-violet-950/60 text-violet-300 border border-violet-800 px-2 py-0.5 rounded-full font-bold mr-2 text-[10px]">
-                Pending DCC Audit
-              </span>
-              <p className="inline text-slate-400">
-                | Document Control Clerks (DCC) verify administrative formatting, revision codes, and rules.
-              </p>
+            <div className="p-3 bg-sky-50/60 border border-sky-200 rounded-xl flex items-center justify-between gap-3">
+              <span className="font-bold text-indigo-700 shrink-0">2. DCC審査待ち</span>
+              <span className="text-slate-600">DCC担当者が文書番号・版数およびチェックリストを確認中です。</span>
             </div>
 
-            <div className="text-[11px] leading-tight">
-              <span className="inline-block bg-sky-950/60 text-sky-300 border border-sky-800 px-2 py-0.5 rounded-full font-bold mr-2 text-[10px]">
-                Pending QMR Release
-              </span>
-              <p className="inline text-slate-400">
-                | Quality Management Representative (QMR) reviews and applies final digital authorization.
-              </p>
+            <div className="p-3 bg-sky-50/60 border border-sky-200 rounded-xl flex items-center justify-between gap-3">
+              <span className="font-bold text-sky-700 shrink-0">3. QMR最終決裁待ち</span>
+              <span className="text-slate-600">DCC確認完了後、QMR（管理責任者）の最終承認待ちです。</span>
             </div>
 
-            <div className="text-[11px] leading-tight">
-              <span className="inline-block bg-emerald-950/60 text-emerald-300 border border-emerald-800 px-2 py-0.5 rounded-full font-bold mr-2 text-[10px]">
-                Approved / Active
-              </span>
-              <p className="inline text-slate-400">
-                | Released officially. Distribution lists are printed with automatic uncontrolled watermark rules.
-              </p>
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between gap-3">
+              <span className="font-bold text-emerald-700 shrink-0">4. 承認・発効済</span>
+              <span className="text-slate-600">正式承認され、配布および発効日管理が開始されました。</span>
             </div>
           </div>
         </div>
@@ -355,47 +294,51 @@ export default function UserManualView({ onBack, lang }: UserManualViewProps) {
   ];
 
   return (
-    <div className="w-full max-w-2xl bg-slate-950/95 border border-slate-800 rounded-3xl p-6 shadow-2xl relative">
-      <div className="flex items-center justify-between mb-4 pb-4 border-b border-slate-800">
-        <div className="flex items-center gap-2">
-          <div className="w-8 h-8 rounded-lg bg-blue-900/30 flex items-center justify-center border border-blue-800 text-blue-400">
+    <div className="w-full max-w-2xl bg-white/95 border border-sky-200 rounded-3xl p-6 shadow-xl shadow-sky-200/50 relative text-slate-800">
+      <div className="flex items-center justify-between mb-4 pb-4 border-b border-sky-100">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-sky-100 flex items-center justify-center border border-sky-200 text-sky-600">
             <BookOpen className="w-4 h-4" />
           </div>
           <div>
-            <h3 className="text-sm font-extrabold text-white">
-              {lang === 'TH' ? 'คู่มือการใช้งานระบบพอร์ทัล' : 'SUMINO Portal User Manual'}
+            <h3 className="text-sm font-extrabold text-slate-900">
+              {lang === 'TH' ? 'คู่มือการใช้งานระบบพอร์ทัล' : 'SUMINO ポータル取扱説明書'}
             </h3>
-            <p className="text-[10px] text-slate-400">
-              {lang === 'TH' ? 'วิธีการเข้าใช้งาน อัปโหลดลายเซ็นดิจิทัล ยื่นใบดำเนินการ และติดตามขั้นตอน' : 'Filing, signatures setup, logins, and workflow tracking guidelines'}
+            <p className="text-xs text-slate-500">
+              {lang === 'TH'
+                ? 'วิธีการเข้าใช้งาน อัปโหลดลายเซ็นดิจิทัล ยื่นใบดำเนินการ ส่งอีเมล และติดตามขั้นตอน'
+                : 'ログイン、電子署名、DAR作成、メール通知および進捗確認ガイド'}
             </p>
           </div>
         </div>
-        
+
         <button
           type="button"
           onClick={onBack}
-          className="bg-slate-900 hover:bg-slate-800 text-slate-300 text-xs font-bold py-1.5 px-3 rounded-lg flex items-center gap-1 cursor-pointer transition-all border border-slate-800 select-none"
+          className="bg-sky-50 hover:bg-sky-100 text-sky-700 text-xs font-bold py-2 px-3.5 rounded-xl flex items-center gap-1.5 cursor-pointer transition-colors border border-sky-200 whitespace-nowrap shrink-0"
         >
-          <ArrowLeft className="w-3 h-3" />
-          <span>{lang === 'TH' ? 'กลับหน้าล็อกอิน' : 'Back to Login'}</span>
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>{lang === 'TH' ? 'กลับหน้าล็อกอิน' : 'ログインへ戻る'}</span>
         </button>
       </div>
 
       {/* Segmented Step Buttons */}
-      <div className="flex items-center gap-1 overflow-x-auto pb-2 mb-4 scrollbar-none">
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-2 mb-4">
         {steps.map((st) => (
           <button
             key={st.id}
             type="button"
             onClick={() => setActiveStep(st.id)}
-            className={`px-3 py-2 rounded-xl text-[10.5px] font-semibold flex items-center gap-1.5 shrink-0 transition-all cursor-pointer ${
-              activeStep === st.id 
-                ? 'bg-blue-600 text-white shadow-lg shadow-blue-900/20' 
-                : 'bg-slate-900 hover:bg-slate-800/80 text-slate-400 hover:text-slate-200'
+            className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer whitespace-nowrap ${
+              activeStep === st.id
+                ? 'bg-sky-600 text-white shadow-sm'
+                : 'bg-sky-50 hover:bg-sky-100 text-slate-600 border border-sky-200'
             }`}
           >
-            {st.icon}
-            <span>{lang === 'TH' ? `หัวข้อที่ ${st.id + 1}` : `Topic ${st.id + 1}`}</span>
+            {React.cloneElement(st.icon as React.ReactElement<{ className?: string }>, {
+              className: `w-4 h-4 ${activeStep === st.id ? 'text-white' : 'text-sky-600'}`
+            })}
+            <span>{lang === 'TH' ? `หัวข้อที่ ${st.id + 1}` : `項目 ${st.id + 1}`}</span>
           </button>
         ))}
       </div>
@@ -403,41 +346,40 @@ export default function UserManualView({ onBack, lang }: UserManualViewProps) {
       {/* Guide Content Display */}
       <motion.div
         key={activeStep}
-        initial={{ opacity: 0, y: 10 }}
+        initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.2 }}
-        className="bg-slate-900/40 border border-slate-800/80 rounded-2xl p-5 min-h-[280px]"
+        className="bg-white border border-sky-200 rounded-2xl p-5 min-h-[260px]"
       >
-        <h4 className="text-white font-extrabold text-xs flex items-center gap-2 mb-3.5 border-b border-slate-800/50 pb-2 bg-gradient-to-r from-blue-500/10 to-transparent p-1.5 rounded-lg">
+        <h4 className="text-slate-900 font-extrabold text-sm flex items-center gap-2 mb-3.5 border-b border-sky-100 pb-2.5">
           {steps[activeStep].icon}
-          <span>{lang === 'TH' ? steps[activeStep].titleTh : steps[activeStep].titleEng}</span>
+          <span>{lang === 'TH' ? steps[activeStep].titleTh : steps[activeStep].titleJp}</span>
         </h4>
 
-        {lang === 'TH' ? steps[activeStep].contentTh : steps[activeStep].contentEng}
+        {lang === 'TH' ? steps[activeStep].contentTh : steps[activeStep].contentJp}
       </motion.div>
 
-      {/* Next Step Shortcut Button */}
-      <div className="mt-4 pt-4 border-t border-slate-900/50 flex justify-between items-center">
-        <span className="text-[10px] text-slate-500 font-mono">
-          ISO 9001:2015 Digital Control Support Hub 
+      <div className="mt-4 pt-4 border-t border-sky-100 flex justify-between items-center">
+        <span className="text-[11px] text-slate-400 font-mono">
+          ISO 9001:2015 Digital Control Support Hub
         </span>
         {activeStep < steps.length - 1 ? (
           <button
             type="button"
             onClick={() => setActiveStep(prev => prev + 1)}
-            className="text-xs text-blue-400 hover:text-blue-300 font-bold flex items-center gap-1 transition-colors cursor-pointer select-none"
+            className="text-xs text-sky-600 hover:text-sky-700 font-bold flex items-center gap-1 transition-colors cursor-pointer"
           >
-            <span>{lang === 'TH' ? 'อ่านหัวข้อถัดไป' : 'Next Topic'}</span>
+            <span>{lang === 'TH' ? 'อ่านหัวข้อถัดไป' : '次の項目へ'}</span>
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
         ) : (
           <button
             type="button"
             onClick={onBack}
-            className="text-xs text-emerald-400 hover:text-emerald-300 font-bold flex items-center gap-1 transition-colors cursor-pointer select-none"
+            className="text-xs text-emerald-700 hover:text-emerald-800 font-bold flex items-center gap-1 transition-colors cursor-pointer"
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>{lang === 'TH' ? 'เข้าใจคู่มือแล้ว ไปล็อกอินเลย' : 'I Understood, let\'s Log in!'}</span>
+            <span>{lang === 'TH' ? 'เข้าใจคู่มือแล้ว ไปล็อกอินเลย' : '確認完了・ログイン画面へ'}</span>
           </button>
         )}
       </div>
