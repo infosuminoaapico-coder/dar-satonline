@@ -1,0 +1,6 @@
+{
+  "name": "DAR Online System",
+  "description": "Enterprise Document Action Request Approval and Control Management Suite for QMS ISO certification compliance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
