@@ -45,6 +45,21 @@ import {
 } from './utils/signatureStorage';
 import { createUniqueId, ensureUniqueItemIds } from './utils/uniqueId';
 import { getVisibleDarsForUser } from './utils/darOwnership';
+import { safeApiFetchJson } from './utils/apiClient';
+import {
+  loadLocalDars,
+  saveLocalDars,
+  upsertLocalDar,
+  mergeRemoteAndLocalDars,
+  loadLocalAudits,
+  saveLocalAudits,
+  appendLocalAudit,
+  loadLocalPrints,
+  saveLocalPrints,
+  loadLocalUsers,
+  saveLocalUsers,
+  upsertLocalUser
+} from './utils/localPersistence';
 
 export default function App() {
   // Global States
@@ -60,12 +75,19 @@ export default function App() {
     return localStorage.getItem('sumino_is_logged_in') !== 'false';
   });
 
-  // DB States
-  const [allUsers, setAllUsers] = useState<User[]>(() => sanitizeAndHydrateUsers(MOCK_USERS));
-  const [currentUser, setCurrentUser] = useState<User>(() => hydrateUserWithRememberedSignature(MOCK_USERS[0]));
-  const [dars, setDars] = useState<DARForm[]>(INITIAL_DARS);
-  const [audits, setAudits] = useState<AuditTrail[]>(INITIAL_AUDITS);
-  const [prints, setPrints] = useState<PrintLog[]>(INITIAL_PRINTS);
+  // DB States (initialized from localStorage cache so Netlify static hosting preserves all saves)
+  const [allUsers, setAllUsers] = useState<User[]>(() =>
+    sanitizeAndHydrateUsers(loadLocalUsers(MOCK_USERS))
+  );
+  const [currentUser, setCurrentUser] = useState<User>(() => {
+    const initialUsers = sanitizeAndHydrateUsers(loadLocalUsers(MOCK_USERS));
+    const savedId = localStorage.getItem('sumino_active_user');
+    const found = savedId ? initialUsers.find((u) => u.id === savedId) : null;
+    return hydrateUserWithRememberedSignature(found || initialUsers[0] || MOCK_USERS[0]);
+  });
+  const [dars, setDars] = useState<DARForm[]>(() => loadLocalDars(INITIAL_DARS));
+  const [audits, setAudits] = useState<AuditTrail[]>(() => loadLocalAudits(INITIAL_AUDITS));
+  const [prints, setPrints] = useState<PrintLog[]>(() => loadLocalPrints(INITIAL_PRINTS));
   
   // Selected active loaded DAR
   const [activeDarForForm, setActiveDarForForm] = useState<DARForm | null>(null);
@@ -177,36 +199,48 @@ export default function App() {
     }
 
     // Fallback when using local corporate email session without Firebase Auth popup
-    fetch('/api/users')
-      .then(res => res.ok ? res.json() : MOCK_USERS)
-      .then(data => {
-        const cleanUsers = sanitizeAndHydrateUsers(Array.isArray(data) ? data : MOCK_USERS);
-        setAllUsers(cleanUsers);
-        const saved = localStorage.getItem('sumino_active_user');
-        if (saved) {
-          const found = cleanUsers.find((u: User) => u.id === saved);
-          if (found) setCurrentUser(hydrateUserWithRememberedSignature(found));
-        } else {
-          const def = cleanUsers.find((x: User) => x.id === 'sat0325') || cleanUsers[0] || MOCK_USERS[0];
-          setCurrentUser(hydrateUserWithRememberedSignature(def));
-        }
-      })
-      .catch(() => setAllUsers(sanitizeAndHydrateUsers(MOCK_USERS)));
+    safeApiFetchJson<User[]>('/api/users').then((res) => {
+      const source = res.ok && Array.isArray(res.data) ? res.data : loadLocalUsers(MOCK_USERS);
+      const cleanUsers = sanitizeAndHydrateUsers(source);
+      saveLocalUsers(cleanUsers);
+      setAllUsers(cleanUsers);
+      const saved = localStorage.getItem('sumino_active_user');
+      if (saved) {
+        const found = cleanUsers.find((u: User) => u.id === saved);
+        if (found) setCurrentUser(hydrateUserWithRememberedSignature(found));
+      } else {
+        const def = cleanUsers.find((x: User) => x.id === 'sat0325') || cleanUsers[0] || MOCK_USERS[0];
+        setCurrentUser(hydrateUserWithRememberedSignature(def));
+      }
+    });
 
-    fetch('/api/dars')
-      .then(res => res.ok ? res.json() : INITIAL_DARS)
-      .then(data => setDars(ensureUniqueItemIds(Array.isArray(data) ? data : INITIAL_DARS)))
-      .catch(() => setDars(INITIAL_DARS));
+    safeApiFetchJson<DARForm[]>('/api/dars').then((res) => {
+      if (res.ok && Array.isArray(res.data)) {
+        setDars(mergeRemoteAndLocalDars(res.data));
+      } else {
+        setDars(loadLocalDars(INITIAL_DARS));
+      }
+    });
 
-    fetch('/api/audits')
-      .then(res => res.ok ? res.json() : INITIAL_AUDITS)
-      .then(data => setAudits(ensureUniqueItemIds(Array.isArray(data) ? data : INITIAL_AUDITS)))
-      .catch(() => setAudits(INITIAL_AUDITS));
+    safeApiFetchJson<AuditTrail[]>('/api/audits').then((res) => {
+      if (res.ok && Array.isArray(res.data)) {
+        const cleaned = ensureUniqueItemIds(res.data);
+        saveLocalAudits(cleaned);
+        setAudits(cleaned);
+      } else {
+        setAudits(loadLocalAudits(INITIAL_AUDITS));
+      }
+    });
 
-    fetch('/api/prints')
-      .then(res => res.ok ? res.json() : INITIAL_PRINTS)
-      .then(data => setPrints(ensureUniqueItemIds(Array.isArray(data) ? data : INITIAL_PRINTS)))
-      .catch(() => setPrints(INITIAL_PRINTS));
+    safeApiFetchJson<PrintLog[]>('/api/prints').then((res) => {
+      if (res.ok && Array.isArray(res.data)) {
+        const cleaned = ensureUniqueItemIds(res.data);
+        saveLocalPrints(cleaned);
+        setPrints(cleaned);
+      } else {
+        setPrints(loadLocalPrints(INITIAL_PRINTS));
+      }
+    });
   }, [authReady, firebaseUser, currentUser.role]);
 
   // Connect Firebase Auth directly from top navbar
@@ -218,7 +252,16 @@ export default function App() {
         'success'
       );
     } catch (err: any) {
-      triggerToast(err?.message || 'Firebase Auth failed', 'error');
+      if (err?.code === 'auth/unauthorized-domain') {
+        triggerToast(
+          lang === 'TH'
+            ? `โดเมน ${window.location.hostname} ยังไม่ได้เพิ่มใน Firebase Authorized Domains (ระบบยังคงบันทึกข้อมูลในเบราว์เซอร์ได้ปกติ)`
+            : `${window.location.hostname} が Firebase 承認済みドメインに未登録です（ブラウザ保存は引き続き有効です）`,
+          'info'
+        );
+      } else {
+        triggerToast(err?.message || 'Firebase Auth failed', 'error');
+      }
     }
   };
 
@@ -275,49 +318,58 @@ export default function App() {
 
   // Save/Update DAR entry
   const handleSaveDar = async (updatedForm: DARForm) => {
+    let savedCloud = false;
     try {
+      // Always persist locally first so Netlify static deployments never lose saves
+      const updatedList = upsertLocalDar(updatedForm, dars);
+      setDars(updatedList);
+
       if (firebaseUser) {
-        await saveDarToFirestore(updatedForm, firebaseUser.uid, {
-          action: updatedForm.draft ? 'Save DAR Draft' : 'Submit DAR Flow',
-          toStatus: updatedForm.status,
-          comment: updatedForm.documents?.[0]?.details || ''
-        });
-        const isAdminAccount = isBootstrapAdminEmail(firebaseUser.email) || currentUser.role === 'Admin';
-        const fbAudits = await loadAuditLogsFromFirestore(firebaseUser.uid, currentUser.role, isAdminAccount);
-        setAudits(ensureUniqueItemIds(fbAudits));
+        try {
+          await saveDarToFirestore(updatedForm, firebaseUser.uid, {
+            action: updatedForm.draft ? 'Save DAR Draft' : 'Submit DAR Flow',
+            toStatus: updatedForm.status,
+            comment: updatedForm.documents?.[0]?.details || ''
+          });
+          savedCloud = true;
+          const isAdminAccount = isBootstrapAdminEmail(firebaseUser.email) || currentUser.role === 'Admin';
+          const fbAudits = await loadAuditLogsFromFirestore(firebaseUser.uid, currentUser.role, isAdminAccount);
+          setAudits(ensureUniqueItemIds(fbAudits));
+        } catch (fbErr) {
+          console.warn('Firestore save failed; kept in local storage backup:', fbErr);
+        }
       }
 
-      // Mirror to local/Express REST store
-      await fetch('/api/dars', {
+      // Mirror to Express REST store when backend API is present
+      const apiSave = await safeApiFetchJson('/api/dars', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updatedForm)
-      }).catch(() => {});
+      });
 
       if (!firebaseUser) {
-        setDars(prev => {
-          const idx = prev.findIndex(x => x.id === updatedForm.id);
-          if (idx !== -1) {
-            const copy = [...prev];
-            copy[idx] = updatedForm;
-            return copy;
-          }
-          return [updatedForm, ...prev];
-        });
-        fetch('/api/audits')
-          .then(res => res.ok ? res.json() : audits)
-          .then(data => setAudits(ensureUniqueItemIds(Array.isArray(data) ? data : audits)))
-          .catch(() => {});
+        const resAudits = await safeApiFetchJson<AuditTrail[]>('/api/audits');
+        if (resAudits.ok && Array.isArray(resAudits.data)) {
+          const cleaned = ensureUniqueItemIds(resAudits.data);
+          saveLocalAudits(cleaned);
+          setAudits(cleaned);
+        } else {
+          setAudits(loadLocalAudits(audits));
+        }
       }
 
       triggerToast(
-        firebaseUser
+        savedCloud
           ? (lang === 'TH'
-              ? `บันทึกคำขอ ${updatedForm.darNo} ลงฐานข้อมูล Firebase Cloud Firestore ทันทีแล้ว!`
+              ? `บันทึกคำขอ ${updatedForm.darNo} ลงฐานข้อมูล Firebase Cloud Firestore เรียบร้อยแล้ว!`
               : `${updatedForm.darNo} を Firebase Cloud Firestore に保存しました！`)
+          : apiSave.ok
+          ? (lang === 'TH'
+              ? `บันทึกคำขอ ${updatedForm.darNo} ลงฐานข้อมูลระบบเรียบร้อยแล้ว!`
+              : `${updatedForm.darNo} を保存しました！`)
           : (lang === 'TH'
-              ? `บันทึกคำขอ ${updatedForm.darNo} แล้ว (กด "เชื่อมต่อ Firebase" มุมขวาบนเพื่อซิงค์ Cloud)`
-              : `${updatedForm.darNo} を保存しました（クラウド同期にはFirebase接続が必要です）`),
+              ? `บันทึกคำขอ ${updatedForm.darNo} สำเร็จแล้ว (เก็บข้อมูลในเบราว์เซอร์ถาวร — เชื่อมต่อ Google เพื่อซิงค์ข้ามเครื่อง)`
+              : `${updatedForm.darNo} を保存しました（端末に保存済み）`),
         'success'
       );
       setTab('dashboard');
@@ -429,6 +481,11 @@ export default function App() {
     };
 
     try {
+      const updatedLocalDars = upsertLocalDar(updated, dars);
+      setDars(updatedLocalDars);
+      const localAuditsNext = appendLocalAudit(auditRecord, audits);
+      setAudits(localAuditsNext);
+
       if (firebaseUser) {
         await updateDarStatusInFirestore(updated, firebaseUser.uid, originalDar.status, comment);
         await recordAuditEvent(auditRecord);
@@ -436,21 +493,24 @@ export default function App() {
         const fbAudits = await loadAuditLogsFromFirestore(firebaseUser.uid, currentUser.role, isAdminAccount);
         setAudits(ensureUniqueItemIds(fbAudits));
       } else {
-        setDars(prev => prev.map(x => x.id === darId ? updated : x));
-        await fetch('/api/audits', {
+        await safeApiFetchJson('/api/audits', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(auditRecord)
         });
-        const res = await fetch('/api/audits');
-        if (res.ok) setAudits(ensureUniqueItemIds(await res.json()));
+        const res = await safeApiFetchJson<AuditTrail[]>('/api/audits');
+        if (res.ok && Array.isArray(res.data)) {
+          const cleaned = ensureUniqueItemIds(res.data);
+          saveLocalAudits(cleaned);
+          setAudits(cleaned);
+        }
       }
 
-      fetch('/api/dars', {
+      await safeApiFetchJson('/api/dars', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updated)
-      }).catch(() => {});
+      });
 
       triggerToast(lang === 'TH' ? 'ประมวลผลอนุมัติและปรับสถานะขั้นตอนเรียบร้อย!' : 'Workflow state finalized.', 'success');
       setTab('dashboard');
@@ -500,6 +560,11 @@ export default function App() {
     }
 
     try {
+      setDars(upsertLocalDar(updated, dars));
+      if (auditLogObj) {
+        setAudits(appendLocalAudit(auditLogObj, audits));
+      }
+
       if (firebaseUser) {
         await updateDarDistributionsInFirestore(parentDar, updatedRows, firebaseUser.uid);
         if (auditLogObj) {
@@ -509,23 +574,26 @@ export default function App() {
         const fbAudits = await loadAuditLogsFromFirestore(firebaseUser.uid, currentUser.role, isAdminAccount);
         setAudits(ensureUniqueItemIds(fbAudits));
       } else {
-        setDars(prev => prev.map(x => x.id === darId ? updated : x));
         if (auditLogObj) {
-          await fetch('/api/audits', {
+          await safeApiFetchJson('/api/audits', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(auditLogObj)
           });
         }
-        const res = await fetch('/api/audits');
-        if (res.ok) setAudits(ensureUniqueItemIds(await res.json()));
+        const res = await safeApiFetchJson<AuditTrail[]>('/api/audits');
+        if (res.ok && Array.isArray(res.data)) {
+          const cleaned = ensureUniqueItemIds(res.data);
+          saveLocalAudits(cleaned);
+          setAudits(cleaned);
+        }
       }
 
-      fetch('/api/dars', {
+      await safeApiFetchJson('/api/dars', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updated)
-      }).catch(() => {});
+      });
 
       triggerToast(lang === 'TH' ? 'บันทึกประวัติการแจกจ่าย/เรียกคืนสำเนาลงฐานระบบเรียบร้อย!' : 'Receipt signed and recorded.', 'success');
     } catch (err) {
@@ -540,8 +608,9 @@ export default function App() {
     }
     const hydratedUpdated = hydrateUserWithRememberedSignature(updatedUser);
     const updatedUsers = sanitizeAndHydrateUsers(
-      allUsers.map(u => u.id === hydratedUpdated.id ? hydratedUpdated : u)
+      upsertLocalUser(hydratedUpdated, allUsers)
     );
+    saveLocalUsers(updatedUsers);
     setAllUsers(updatedUsers);
     if (hydratedUpdated.id === currentUser.id) {
       setCurrentUser(hydratedUpdated);
@@ -553,11 +622,11 @@ export default function App() {
         console.error('Failed to sync user to Firestore:', err);
       }
     }
-    fetch('/api/users', {
+    await safeApiFetchJson('/api/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(hydratedUpdated)
-    }).catch(err => console.error(err));
+    });
     triggerToast(lang === 'TH' ? 'ปรับปรุงทะเบียนรายชื่อและบันทึกลายเซ็นลงฐานข้อมูลสำเร็จแล้ว' : 'User updated.', 'success');
   };
 
@@ -580,24 +649,27 @@ export default function App() {
         notifyUserIds: info.notifyUserIds || darSnapshot.notifyUserIds || [],
         lastEmailSentAt: sentTimestamp
       };
-      setDars(prev => {
-        const idx = prev.findIndex(x => x.id === updatedSnapshot.id);
-        if (idx !== -1) {
-          const copy = [...prev];
-          copy[idx] = updatedSnapshot;
-          return copy;
-        }
-        return [updatedSnapshot, ...prev];
-      });
+      setDars(upsertLocalDar(updatedSnapshot, dars));
       if (activeDarForForm && activeDarForForm.id === updatedSnapshot.id) {
         setActiveDarForForm(updatedSnapshot);
       }
-      fetch('/api/dars', {
+      await safeApiFetchJson('/api/dars', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(updatedSnapshot)
-      }).catch(() => {});
+      });
     }
+
+    const emailAudit: AuditTrail = {
+      id: createUniqueId('log'),
+      timestamp: sentTimestamp,
+      userId: currentUser.id,
+      username: currentUser.username,
+      role: currentUser.role,
+      action: 'Send Stakeholder Email',
+      details: `[${info.darNo}] ส่งจาก ${currentUser.email} ถึง ${info.recipientCount} อีเมล${info.recipients?.length ? ` (${info.recipients.join(', ')})` : ''}`,
+      ipAddress: '127.0.0.1'
+    };
 
     let savedToFirebase = false;
     if (firebaseUser) {
@@ -617,16 +689,6 @@ export default function App() {
         });
       }
 
-      const emailAudit: AuditTrail = {
-        id: createUniqueId('log'),
-        timestamp: sentTimestamp,
-        userId: currentUser.id,
-        username: currentUser.username,
-        role: currentUser.role,
-        action: 'Send Stakeholder Email',
-        details: `[${info.darNo}] ส่งจาก ${currentUser.email} ถึง ${info.recipientCount} อีเมล${info.recipients?.length ? ` (${info.recipients.join(', ')})` : ''}`,
-        ipAddress: '127.0.0.1'
-      };
       try {
         await recordAuditEvent(emailAudit);
         const fbAudits = await loadAuditLogsFromFirestore(firebaseUser.uid, currentUser.role, isAdminAccount);
@@ -636,16 +698,20 @@ export default function App() {
         console.error(err);
       }
     } else {
-      fetch('/api/audits')
-        .then(res => res.ok ? res.json() : audits)
-        .then(data => setAudits(ensureUniqueItemIds(Array.isArray(data) ? data : audits)))
-        .catch(err => console.error(err));
+      const res = await safeApiFetchJson<AuditTrail[]>('/api/audits');
+      if (res.ok && Array.isArray(res.data)) {
+        const cleaned = ensureUniqueItemIds(res.data);
+        saveLocalAudits(cleaned);
+        setAudits(cleaned);
+      } else {
+        setAudits(appendLocalAudit(emailAudit, audits));
+      }
     }
 
     triggerToast(
       lang === 'TH'
-        ? `ส่งอีเมล์จาก ${currentUser.email} (${info.recipientCount} อีเมล)${savedToFirebase ? ' และบันทึกลง Firebase ทันทีแล้ว' : ' สำเร็จแล้ว'}`
-        : `${info.darNo} メール通知を送信しました (${info.recipientCount}件)${savedToFirebase ? '・Firebase保存完了' : ''}`,
+        ? `ดำเนินการส่งอีเมล์จาก ${currentUser.email} (${info.recipientCount} อีเมล)${savedToFirebase ? ' และบันทึกลง Firebase แล้ว' : ' แล้ว'}`
+        : `${info.darNo} メール通知を処理しました (${info.recipientCount}件)${savedToFirebase ? '・Firebase保存完了' : ''}`,
       'success'
     );
   };

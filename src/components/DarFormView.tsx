@@ -27,6 +27,9 @@ import StakeholderEmailPicker, {
 } from './StakeholderEmailPicker';
 import { recordAuditEvent, createPrintLogInFirestore, compressSignatureDataUrl } from '../services/firebaseService';
 import { createUniqueId, ensureUniqueItemIds } from '../utils/uniqueId';
+import { dispatchDarEmail } from '../utils/emailClient';
+import { safeApiFetchJson } from '../utils/apiClient';
+import { appendLocalPrint } from '../utils/localPersistence';
 
 export interface EmailDispatchedPayload {
   recipientCount: number;
@@ -464,49 +467,44 @@ export default function DarFormView({
         const senderDisplayName = currentUser.nameEng || currentUser.nameTh || currentUser.name || currentUser.username;
 
         try {
-          const emailRes = await fetch('/api/send-email', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              recipients: uniqueEmails,
-              recipientNames: selectedRecipients.map((u) => u.nameEng || u.nameTh || u.username),
-              subject: emailContent.subject,
-              message: emailContent.message,
+          const data = await dispatchDarEmail({
+            recipients: uniqueEmails,
+            recipientNames: selectedRecipients.map((u) => u.nameEng || u.nameTh || u.username),
+            subject: emailContent.subject,
+            message: emailContent.message,
+            darNo: compiledForm.darNo,
+            systemUrl: viewDocUrl,
+            approvalUrl,
+            portalUrl: DAR_PORTAL_BASE_URL,
+            darDetails: {
               darNo: compiledForm.darNo,
-              systemUrl: viewDocUrl,
-              approvalUrl,
-              portalUrl: DAR_PORTAL_BASE_URL,
-              darDetails: {
-                darNo: compiledForm.darNo,
-                docNo: documents[0]?.documentNo || '-',
-                docName: documents[0]?.documentName || '-',
-                department: department || '-',
-                section: section || '',
-                deptLabel: [department, section].filter(Boolean).join(' / ') || '-',
-                status: compiledForm.status,
-                statusTh: statusInfo.th,
-                statusEn: statusInfo.en,
-                statusCombined: statusInfo.combined,
-                badgeBg: statusInfo.badgeBg,
-                badgeText: statusInfo.badgeText,
-                badgeBorder: statusInfo.badgeBorder,
-                details: documents[0]?.details || '-',
-                createdDate,
-                requestedByName: requesterName
-              },
-              sender: {
-                id: currentUser.id,
-                username: currentUser.username,
-                role: currentUser.role,
-                name: senderDisplayName,
-                email: currentUser.email,
-                department: currentUser.department,
-                position: currentUser.position,
-                signatureText: buildEmailSignature(currentUser)
-              }
-            })
+              docNo: documents[0]?.documentNo || '-',
+              docName: documents[0]?.documentName || '-',
+              department: department || '-',
+              section: section || '',
+              deptLabel: [department, section].filter(Boolean).join(' / ') || '-',
+              status: compiledForm.status,
+              statusTh: statusInfo.th,
+              statusEn: statusInfo.en,
+              statusCombined: statusInfo.combined,
+              badgeBg: statusInfo.badgeBg,
+              badgeText: statusInfo.badgeText,
+              badgeBorder: statusInfo.badgeBorder,
+              details: documents[0]?.details || '-',
+              createdDate,
+              requestedByName: requesterName
+            },
+            sender: {
+              id: currentUser.id,
+              username: currentUser.username,
+              role: currentUser.role,
+              name: senderDisplayName,
+              email: currentUser.email,
+              department: currentUser.department,
+              position: currentUser.position,
+              signatureText: buildEmailSignature(currentUser)
+            }
           });
-          const data = await emailRes.json();
           if (data.success) {
             await Promise.resolve(
               onEmailDispatched?.({
@@ -518,6 +516,14 @@ export default function DarFormView({
                 darFormSnapshot: compiledForm
               })
             );
+            if (data.mode === 'mailto' && data.mailtoUrl) {
+              const anchor = document.createElement('a');
+              anchor.href = data.mailtoUrl;
+              anchor.style.display = 'none';
+              document.body.appendChild(anchor);
+              anchor.click();
+              document.body.removeChild(anchor);
+            }
           }
         } catch (err) {
           console.error('Auto email dispatch on submit failed:', err);
@@ -557,7 +563,7 @@ export default function DarFormView({
     setAiReportText('');
 
     try {
-      const response = await fetch('/api/gemini/summarize', {
+      const result = await safeApiFetchJson<any>('/api/gemini/summarize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -567,13 +573,15 @@ export default function DarFormView({
         })
       });
 
-      const resJson = await response.json();
-      if (resJson.summary) {
+      const resJson = result.data;
+      if (result.ok && resJson?.summary) {
         setAiReportText(resJson.summary);
         if (resJson.suggestedRemark) {
           // Pre-populate some suggestions if needed, or DCC remark
           setDccRemark(resJson.suggestedRemark);
         }
+      } else {
+        setAiReportText('ไม่สามารถเรียกใช้ผู้ช่วยวิเคราะห์อัตโนมัติในโหมด Static Web ได้ (กรุณากรอกรายละเอียดการเปลี่ยนแปลงด้วยตนเอง)');
       }
     } catch (err) {
       console.error(err);
@@ -595,9 +603,10 @@ export default function DarFormView({
       reason: 'สั่งพิมพ์ใบ DAR และบันทึกจัดทำหลักฐานลายเซ็นควบคุม DCC'
     };
 
+    appendLocalPrint(printEvent);
     createPrintLogInFirestore(printEvent).catch(err => console.error(err));
 
-    fetch('/api/prints', {
+    safeApiFetchJson('/api/prints', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(printEvent)
@@ -617,7 +626,10 @@ export default function DarFormView({
     .then(() => {
       window.print();
     })
-    .catch(err => console.error(err));
+    .catch(err => {
+      console.error(err);
+      window.print();
+    });
   };
 
   return (

@@ -22,6 +22,8 @@ import { recordAuditEvent } from '../services/firebaseService';
 import { User, AuditTrail } from '../types/dar';
 import UserManualView from './UserManualView';
 import { createUniqueId, ensureUniqueItemIds } from '../utils/uniqueId';
+import { safeApiFetchJson } from '../utils/apiClient';
+import { loadLocalAudits, upsertLocalUser } from '../utils/localPersistence';
 
 interface LoginViewProps {
   allUsers: User[];
@@ -86,10 +88,10 @@ export default function LoginView({
   // Fetch recent login audits for the "Login Log" requirement
   const fetchLoginLogs = () => {
     setIsLoadingLogs(true);
-    fetch('/api/audits')
-      .then(res => (res.ok ? res.json() : []))
-      .then((data: AuditTrail[]) => {
-        const filtered = data
+    safeApiFetchJson<AuditTrail[]>('/api/audits')
+      .then((res) => {
+        const list = res.ok && Array.isArray(res.data) ? res.data : loadLocalAudits([]);
+        const filtered = list
           .filter(
             log =>
               log.action.toLowerCase().includes('login') ||
@@ -121,6 +123,12 @@ export default function LoginView({
           lang === 'TH'
             ? 'หน้าต่างลงชื่อเข้าใช้ Google ถูกปิดก่อนเสร็จสิ้น กรุณาลองใหม่อีกครั้ง'
             : 'Googleサインインのポップアップが閉じられました。もう一度お試しください。'
+        );
+      } else if (code === 'auth/unauthorized-domain') {
+        setError(
+          lang === 'TH'
+            ? `โดเมน ${window.location.hostname} ยังไม่ได้รับอนุญาตใน Firebase Console (Authentication → Settings → Authorized domains) ท่านสามารถเข้าสู่ระบบด้วยอีเมลองค์กรด้านบนได้ทันที`
+            : `ドメイン ${window.location.hostname} は Firebase Authorized Domains に未登録です。上の社内メールアドレスでログインしてください。`
         );
       } else {
         setError(
@@ -255,24 +263,15 @@ export default function LoginView({
     };
     localStorage.setItem('sumino_custom_passwords', JSON.stringify(localPasswords));
 
-    fetch('/api/users', {
+    upsertLocalUser(updatedUser, allUsers);
+    safeApiFetchJson('/api/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updatedUser)
-    })
-      .then(res => {
-        if (!res.ok) throw new Error('API saving failed');
-        return res.json();
-      })
-      .then(() => {
-        logAudit(updatedUser, 'First Login Password Reset', 'เปลี่ยนรหัสผ่านครั้งแรกตรงตามนโยบายเรียบร้อย สิทธิ์ใช้งานพร้อมเปิดใช้');
-        onLoginSuccess(updatedUser);
-      })
-      .catch(err => {
-        console.error(err);
-        logAudit(updatedUser, 'First Login Password Reset (Offline)', 'เปลี่ยนรหัสผ่านครั้งแรกสำเร็จในเบราว์เซอร์เซสชัน');
-        onLoginSuccess(updatedUser);
-      });
+    }).finally(() => {
+      logAudit(updatedUser, 'First Login Password Reset', 'เปลี่ยนรหัสผ่านครั้งแรกตรงตามนโยบายเรียบร้อย สิทธิ์ใช้งานพร้อมเปิดใช้');
+      onLoginSuccess(updatedUser);
+    });
   };
 
   const handleForgotPasswordSubmit = (e: React.FormEvent) => {
@@ -309,26 +308,21 @@ export default function LoginView({
       isFirstLogin: true
     };
 
-    fetch('/api/users', {
+    upsertLocalUser(updatedUser, allUsers);
+    safeApiFetchJson('/api/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updatedUser)
-    })
-      .then(res => res.json())
-      .then(() => {
-        logAudit(matchedUser, 'Forgot Password Reset', `ส่งคำสั่งรีเซ็ตรหัสผ่านเริ่มต้นสำหรับอีเมล ${matchedUser.email}`);
-        setForgotSuccessMsg(
-          lang === 'TH'
-            ? `สำเร็จ! ระบบได้คืนค่ารหัสผ่านเริ่มต้นสำหรับคุณ ${matchedUser.nameTh || matchedUser.name} เป็นรหัสพนักงาน (${matchedUser.username}) แล้ว กรุณาแจ้งทางแอดมินและเข้าสู่ระบบด้วยอีเมลเพื่อตั้งรหัสผ่านใหม่`
-            : `成功しました！${matchedUser.nameJp || matchedUser.nameEng || matchedUser.name} 様のパスワードを初期値（${matchedUser.username}）にリセットしました。管理者へご連絡の上、再ログインして新しいパスワードを設定してください。`
-        );
-        setForgotEmpNo('');
-        setForgotEmail('');
-      })
-      .catch(err => {
-        console.error(err);
-        setError('Reset failed. Database server offline.');
-      });
+    }).finally(() => {
+      logAudit(matchedUser, 'Forgot Password Reset', `ส่งคำสั่งรีเซ็ตรหัสผ่านเริ่มต้นสำหรับอีเมล ${matchedUser.email}`);
+      setForgotSuccessMsg(
+        lang === 'TH'
+          ? `สำเร็จ! ระบบได้คืนค่ารหัสผ่านเริ่มต้นสำหรับคุณ ${matchedUser.nameTh || matchedUser.name} เป็นรหัสพนักงาน (${matchedUser.username}) แล้ว กรุณาแจ้งทางแอดมินและเข้าสู่ระบบด้วยอีเมลเพื่อตั้งรหัสผ่านใหม่`
+          : `成功しました！${matchedUser.nameJp || matchedUser.nameEng || matchedUser.name} 様のパスワードを初期値（${matchedUser.username}）にリセットしました。管理者へご連絡の上、再ログインして新しいパスワードを設定してください。`
+      );
+      setForgotEmpNo('');
+      setForgotEmail('');
+    });
   };
 
   const logAudit = (user: User, action: string, details: string) => {

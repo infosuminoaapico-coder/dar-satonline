@@ -21,6 +21,8 @@ import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { DARForm, AuditTrail, PrintLog, User, UserRole, DistributionRow } from '../types/dar';
 import { MOCK_USERS } from '../data/mockData';
 import { createUniqueId, ensureUniqueItemIds } from '../utils/uniqueId';
+import { safeApiFetchJson } from '../utils/apiClient';
+import { appendLocalAudit } from '../utils/localPersistence';
 import {
   getRememberedSignature,
   saveRememberedSignature,
@@ -559,9 +561,18 @@ export async function saveDarToFirestore(
       });
     } else {
       const existingData = existingSnap.data();
-      const { id: _id, ownerUid: _ownerUid, ...mutableFields } = fields;
+      const {
+        id: _id,
+        ownerUid: _ownerUid,
+        createdDate: _createdDate,
+        checkedBy: _checkedBy,
+        dccChecklist: _dccChecklist,
+        qmrApproval: _qmrApproval,
+        printCount: _printCount,
+        ...ownerEditableFields
+      } = fields;
       batch.update(darRef, {
-        ...mutableFields,
+        ...ownerEditableFields,
         updatedAt: serverTimestamp(),
         ...(existingData.createdAt ? {} : { createdAt: serverTimestamp() }),
       });
@@ -930,12 +941,13 @@ export async function createPrintLogInFirestore(printLog: PrintLog): Promise<voi
  * Writes to Firestore when signed into Firebase Auth, and mirrors to Express API.
  */
 export async function recordAuditEvent(audit: AuditTrail): Promise<void> {
+  appendLocalAudit(audit);
   if (auth.currentUser) {
     await createAuditLogInFirestore(audit);
   }
-  fetch('/api/audits', {
+  await safeApiFetchJson('/api/audits', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(audit),
-  }).catch(() => {});
+  });
 }

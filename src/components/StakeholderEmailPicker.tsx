@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { User, DARObjective, DocumentType, DocumentRow } from '../types/dar';
 import { DarTemplateImageInput } from '../utils/darTemplateImage';
+import { dispatchDarEmail } from '../utils/emailClient';
 
 export const DAR_PORTAL_BASE_URL = 'https://dar-sat-online.netlify.app/';
 
@@ -223,7 +224,7 @@ interface StakeholderEmailPickerProps {
     recipientCount: number;
     recipients: string[];
     timestamp: string;
-    mode: 'smtp' | 'recorded';
+    mode: 'smtp' | 'recorded' | 'mailto';
   }) => void;
 }
 
@@ -293,8 +294,9 @@ export default function StakeholderEmailPicker({
 
   const [isSending, setIsSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [copiedMailMsg, setCopiedMailMsg] = useState(false);
   const [sendResult, setSendResult] = useState<{
-    mode: 'smtp' | 'recorded';
+    mode: 'smtp' | 'recorded' | 'mailto';
     recipientCount: number;
     recipients: string[];
     timestamp: string;
@@ -410,61 +412,52 @@ export default function StakeholderEmailPicker({
       : message;
 
     try {
-      const response = await fetch('/api/send-email', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          recipients: uniqueEmails,
-          recipientNames: selectedUsers.map((u) => u.nameEng || u.nameTh || u.username),
-          subject,
-          message: finalPlainMessage,
-          customNote: customNote.trim() || undefined,
+      const data = await dispatchDarEmail({
+        recipients: uniqueEmails,
+        recipientNames: selectedUsers.map((u) => u.nameEng || u.nameTh || u.username),
+        subject,
+        message: finalPlainMessage,
+        customNote: customNote.trim() || undefined,
+        darNo,
+        systemUrl: viewDocUrl,
+        approvalUrl,
+        portalUrl: systemPortalUrl,
+        darDetails: {
           darNo,
-          systemUrl: viewDocUrl,
-          approvalUrl,
-          portalUrl: systemPortalUrl,
-          darDetails: {
-            darNo,
-            docNo,
-            docName,
-            department: darContext?.department || '-',
-            section: darContext?.section || '',
-            deptLabel,
-            status: darContext?.status || 'pending_approval',
-            statusTh: statusInfo.th,
-            statusEn: statusInfo.en,
-            statusCombined: statusInfo.combined,
-            badgeBg: statusInfo.badgeBg,
-            badgeText: statusInfo.badgeText,
-            badgeBorder: statusInfo.badgeBorder,
-            details: detailsText,
-            createdDate: darContext?.createdDate || new Date().toISOString().substring(0, 10),
-            requestedByName: darContext?.requestedByName || senderDisplayName
-          },
-          sender: {
-            id: currentUser.id,
-            username: currentUser.username,
-            role: currentUser.role,
-            name: senderDisplayName,
-            email: currentUser.email,
-            department: currentUser.department,
-            position: currentUser.position,
-            signatureText: senderSignature
-          }
-        })
+          docNo,
+          docName,
+          department: darContext?.department || '-',
+          section: darContext?.section || '',
+          deptLabel,
+          status: darContext?.status || 'pending_approval',
+          statusTh: statusInfo.th,
+          statusEn: statusInfo.en,
+          statusCombined: statusInfo.combined,
+          badgeBg: statusInfo.badgeBg,
+          badgeText: statusInfo.badgeText,
+          badgeBorder: statusInfo.badgeBorder,
+          details: detailsText,
+          createdDate: darContext?.createdDate || new Date().toISOString().substring(0, 10),
+          requestedByName: darContext?.requestedByName || senderDisplayName
+        },
+        sender: {
+          id: currentUser.id,
+          username: currentUser.username,
+          role: currentUser.role,
+          name: senderDisplayName,
+          email: currentUser.email,
+          department: currentUser.department,
+          position: currentUser.position,
+          signatureText: senderSignature
+        }
       });
 
-      const data = await response.json();
-      if (!response.ok || !data.success) {
-        throw new Error(data.error || 'Email dispatch failed');
-      }
-
       const resultPayload = {
-        mode: data.mode as 'smtp' | 'recorded',
-        recipientCount: data.recipientCount as number,
-        recipients: data.recipients as string[],
-        timestamp: data.timestamp as string,
-        mailtoUrl: data.mailtoUrl as string
+        mode: data.mode,
+        recipientCount: data.recipientCount,
+        recipients: data.recipients,
+        timestamp: data.timestamp,
+        mailtoUrl: data.mailtoUrl
       };
       setSendResult(resultPayload);
       onEmailDispatched?.({
@@ -473,10 +466,33 @@ export default function StakeholderEmailPicker({
         timestamp: resultPayload.timestamp,
         mode: resultPayload.mode
       });
+
+      // On static hosting without SMTP backend, launch local email client directly
+      if (data.mode === 'mailto' && resultPayload.mailtoUrl) {
+        const anchor = document.createElement('a');
+        anchor.href = resultPayload.mailtoUrl;
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        anchor.click();
+        document.body.removeChild(anchor);
+      }
     } catch (err: any) {
       setSendError(err.message || 'Failed to send email notification.');
     } finally {
       setIsSending(false);
+    }
+  };
+
+  const handleCopyEmailText = async () => {
+    const fullText = `To: ${uniqueEmails.join(', ')}\nSubject: ${subject}\n\n${
+      customNote.trim() ? `${customNote.trim()}\n\n` : ''
+    }${message}`;
+    try {
+      await navigator.clipboard.writeText(fullText);
+      setCopiedMailMsg(true);
+      setTimeout(() => setCopiedMailMsg(false), 3000);
+    } catch {
+      // ignore clipboard error
     }
   };
 
@@ -881,6 +897,12 @@ export default function StakeholderEmailPicker({
                           : isJp
                           ? `Flexカードメール送信完了 (${sendResult.recipientCount}件)`
                           : `Flex Card Email Delivered (${sendResult.recipientCount})`
+                        : sendResult.mode === 'mailto'
+                        ? isTh
+                          ? `บันทึกการแจ้งเตือนลงระบบและเตรียมอีเมล์สำหรับส่งแล้ว (${sendResult.recipientCount} อีเมล)`
+                          : isJp
+                          ? `通知を記録し、メール作成リンクを準備しました (${sendResult.recipientCount}件)`
+                          : `Dispatch recorded & email draft prepared (${sendResult.recipientCount})`
                         : isTh
                         ? `ส่งและบันทึกการแจ้งเตือนลงระบบแล้ว (${sendResult.recipientCount} อีเมล)`
                         : isJp
@@ -896,15 +918,28 @@ export default function StakeholderEmailPicker({
                 <div className="flex flex-wrap gap-2">
                   <a
                     href={sendResult.mailtoUrl}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-emerald-100/70 text-emerald-800 border border-emerald-300 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     {isTh
-                      ? 'เปิดโปรแกรมอีเมล์ (Outlook / Mail)'
+                      ? 'เปิดโปรแกรมอีเมล์เพื่อส่ง (Outlook / Mail)'
                       : isJp
                       ? 'メールアプリを開く (Outlook / Mail)'
                       : 'Open Email Client (Outlook / Mail)'}
                   </a>
+                  <button
+                    type="button"
+                    onClick={handleCopyEmailText}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-emerald-100/70 text-emerald-800 border border-emerald-300 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {copiedMailMsg
+                      ? isTh
+                        ? 'คัดลอกข้อความแล้ว ✓'
+                        : 'Copied ✓'
+                      : isTh
+                      ? 'คัดลอกข้อความอีเมล'
+                      : 'Copy Email Text'}
+                  </button>
                 </div>
               </div>
             )}
