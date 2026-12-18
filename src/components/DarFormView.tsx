@@ -38,6 +38,8 @@ export interface EmailDispatchedPayload {
   timestamp?: string;
   notifyUserIds?: string[];
   darFormSnapshot?: DARForm;
+  mode?: 'smtp' | 'recorded' | 'mailto';
+  mailtoUrl?: string;
 }
 
 interface DarFormViewProps {
@@ -513,10 +515,12 @@ export default function DarFormView({
                 recipients: data.recipients,
                 timestamp: data.timestamp || nowIso,
                 notifyUserIds,
-                darFormSnapshot: compiledForm
+                darFormSnapshot: compiledForm,
+                mode: data.mode,
+                mailtoUrl: data.mailtoUrl
               })
             );
-            if (data.mode === 'mailto' && data.mailtoUrl) {
+            if (data.mode !== 'smtp' && data.mailtoUrl) {
               const anchor = document.createElement('a');
               anchor.href = data.mailtoUrl;
               anchor.style.display = 'none';
@@ -758,7 +762,9 @@ export default function DarFormView({
                 recipients: info.recipients,
                 timestamp: info.timestamp,
                 notifyUserIds,
-                darFormSnapshot: snapshot
+                darFormSnapshot: snapshot,
+                mode: info.mode,
+                mailtoUrl: info.mailtoUrl
               });
             }}
           />

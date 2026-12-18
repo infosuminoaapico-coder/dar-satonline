@@ -300,7 +300,9 @@ export default function DistributionAndRecall({
                         ...selectedDar,
                         notifyUserIds: distEmailSelectedIds,
                         lastEmailSentAt: info.timestamp
-                      }
+                      },
+                      mode: info.mode,
+                      mailtoUrl: info.mailtoUrl
                     });
                   }}
                 />

@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { User, DARObjective, DocumentType, DocumentRow } from '../types/dar';
 import { DarTemplateImageInput } from '../utils/darTemplateImage';
-import { dispatchDarEmail } from '../utils/emailClient';
+import { dispatchDarEmail, buildMailtoUrl } from '../utils/emailClient';
 
 export const DAR_PORTAL_BASE_URL = 'https://dar-sat-online.netlify.app/';
 
@@ -225,6 +225,7 @@ interface StakeholderEmailPickerProps {
     recipients: string[];
     timestamp: string;
     mode: 'smtp' | 'recorded' | 'mailto';
+    mailtoUrl?: string;
   }) => void;
 }
 
@@ -464,11 +465,12 @@ export default function StakeholderEmailPicker({
         recipientCount: resultPayload.recipientCount,
         recipients: resultPayload.recipients,
         timestamp: resultPayload.timestamp,
-        mode: resultPayload.mode
+        mode: resultPayload.mode,
+        mailtoUrl: resultPayload.mailtoUrl
       });
 
-      // On static hosting without SMTP backend, launch local email client directly
-      if (data.mode === 'mailto' && resultPayload.mailtoUrl) {
+      // Whenever email was not directly delivered via server SMTP, open local email client (Outlook / Mail)
+      if (data.mode !== 'smtp' && resultPayload.mailtoUrl) {
         const anchor = document.createElement('a');
         anchor.href = resultPayload.mailtoUrl;
         anchor.style.display = 'none';
@@ -879,17 +881,51 @@ export default function StakeholderEmailPicker({
 
           <div className="space-y-2.5 pt-1">
             {sendError && (
-              <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl flex items-start gap-2 text-xs text-rose-700">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{sendError}</span>
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl space-y-2 text-xs text-rose-700">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{sendError}</span>
+                </div>
+                {uniqueEmails.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href={buildMailtoUrl(
+                        uniqueEmails,
+                        subject,
+                        customNote.trim() ? `${customNote.trim()}\n\n${message}` : message
+                      )}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      {isTh ? 'ส่งผ่านโปรแกรมอีเมล์ (Outlook / Mail) แทน' : 'Send via Email App (Outlook / Mail)'}
+                    </a>
+                    <button
+                      type="button"
+                      onClick={handleCopyEmailText}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-rose-100/60 text-rose-800 border border-rose-300 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      {copiedMailMsg ? (isTh ? 'คัดลอกข้อความแล้ว ✓' : 'Copied ✓') : isTh ? 'คัดลอกข้อความอีเมล' : 'Copy Email Text'}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
             {sendResult && (
-              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl space-y-2 text-xs text-emerald-900">
+              <div
+                className={`p-3 rounded-xl space-y-2 text-xs border ${
+                  sendResult.mode === 'smtp'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                    : 'bg-amber-50 border-amber-300 text-amber-950'
+                }`}
+              >
                 <div className="flex items-start gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <div className="space-y-0.5 min-w-0">
+                  {sendResult.mode === 'smtp' ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  )}
+                  <div className="space-y-1 min-w-0">
                     <div className="font-bold">
                       {sendResult.mode === 'smtp'
                         ? isTh
@@ -897,19 +933,24 @@ export default function StakeholderEmailPicker({
                           : isJp
                           ? `Flexカードメール送信完了 (${sendResult.recipientCount}件)`
                           : `Flex Card Email Delivered (${sendResult.recipientCount})`
-                        : sendResult.mode === 'mailto'
-                        ? isTh
-                          ? `บันทึกการแจ้งเตือนลงระบบและเตรียมอีเมล์สำหรับส่งแล้ว (${sendResult.recipientCount} อีเมล)`
-                          : isJp
-                          ? `通知を記録し、メール作成リンクを準備しました (${sendResult.recipientCount}件)`
-                          : `Dispatch recorded & email draft prepared (${sendResult.recipientCount})`
                         : isTh
-                        ? `ส่งและบันทึกการแจ้งเตือนลงระบบแล้ว (${sendResult.recipientCount} อีเมล)`
+                        ? `ยังไม่ได้ตั้งค่า SMTP บนเซิร์ฟเวอร์นี้ — เตรียมร่างอีเมลให้แล้ว (${sendResult.recipientCount} อีเมล)`
                         : isJp
-                        ? `送信記録を保存しました (${sendResult.recipientCount}件)`
-                        : `Notification Recorded (${sendResult.recipientCount})`}
+                        ? `SMTP未設定のためメールアプリで送信準備を行いました (${sendResult.recipientCount}件)`
+                        : `SMTP not configured on host — Email draft prepared (${sendResult.recipientCount})`}
                     </div>
-                    <div className="text-[11px] text-emerald-700 font-mono tabular-nums">
+                    {sendResult.mode !== 'smtp' && (
+                      <p className="text-[11px] text-amber-800 leading-relaxed">
+                        {isTh
+                          ? 'กรุณากดปุ่ม "เปิดโปรแกรมอีเมล์เพื่อส่ง" ด้านล่างเพื่อส่งผ่าน Outlook / Mail ทันที (หากต้องการให้เว็บส่งอัตโนมัติในพื้นหลัง ให้เพิ่มค่า SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS ใน Netlify Environment Variables)'
+                          : 'Click "Open Email Client" below to send via Outlook / Mail, or configure SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS in Netlify Environment Variables for automatic background delivery.'}
+                      </p>
+                    )}
+                    <div
+                      className={`text-[11px] font-mono tabular-nums ${
+                        sendResult.mode === 'smtp' ? 'text-emerald-700' : 'text-amber-700'
+                      }`}
+                    >
                       {new Date(sendResult.timestamp).toLocaleString(isTh ? 'th-TH' : 'ja-JP')}
                     </div>
                   </div>
@@ -930,7 +971,11 @@ export default function StakeholderEmailPicker({
                   <button
                     type="button"
                     onClick={handleCopyEmailText}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-emerald-100/70 text-emerald-800 border border-emerald-300 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      sendResult.mode === 'smtp'
+                        ? 'hover:bg-emerald-100/70 text-emerald-800 border-emerald-300'
+                        : 'hover:bg-amber-100/70 text-amber-900 border-amber-300'
+                    }`}
                   >
                     {copiedMailMsg
                       ? isTh

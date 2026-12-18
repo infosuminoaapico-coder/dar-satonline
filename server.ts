@@ -891,17 +891,20 @@ Provide 2 short, bulleted actionable paragraphs in Thai:
       : 'SUMINO AAPICO QMS DCC';
     const senderRoleLine = [sender?.position, sender?.department].filter(Boolean).join(' / ') || sender?.role || 'QMS Portal';
 
-    let deliveryMode: 'smtp' | 'recorded' = 'recorded';
-    const smtpHost = process.env.SMTP_HOST;
-    const smtpPort = parseInt(process.env.SMTP_PORT || '587', 10);
-    const smtpUser = process.env.SMTP_USER;
-    const smtpPass = process.env.SMTP_PASS;
-    const smtpFrom = process.env.SMTP_FROM || smtpUser || senderEmail || 'qms-dcc@suminoaapico.com';
+    const smtpHost = (process.env.SMTP_HOST || '').trim();
+    const smtpPort = parseInt((process.env.SMTP_PORT || '587').trim(), 10);
+    const smtpUser = (process.env.SMTP_USER || '').trim();
+    const smtpPass = (process.env.SMTP_PASS || '').trim();
+    const smtpFrom =
+      (process.env.SMTP_FROM || '').trim() || smtpUser || senderEmail || 'qms-dcc@suminoaapico.com';
     const effectiveReplyTo = senderEmail || smtpFrom;
     const safeDisplayName = senderDisplayName.replace(/"/g, '');
     const formattedFrom = senderEmail
       ? `"${safeDisplayName} (${senderEmail})" <${smtpFrom}>`
       : `"${safeDisplayName}" <${smtpFrom}>`;
+
+    const smtpConfigured = Boolean(smtpHost && smtpUser && smtpPass);
+    let deliveryMode: 'smtp' | 'mailto' = 'mailto';
 
     const cardDarNo = darDetails?.darNo || darNo || 'QMS-NOTICE';
     const cardDocNo = darDetails?.docNo || '-';
@@ -1070,13 +1073,16 @@ Provide 2 short, bulleted actionable paragraphs in Thai:
 </body>
 </html>`;
 
-    if (smtpHost && smtpUser && smtpPass) {
+    if (smtpConfigured) {
       try {
         const transporter = nodemailer.createTransport({
           host: smtpHost,
           port: smtpPort,
           secure: smtpPort === 465,
-          auth: { user: smtpUser, pass: smtpPass }
+          auth: { user: smtpUser, pass: smtpPass },
+          connectionTimeout: 8000,
+          greetingTimeout: 8000,
+          socketTimeout: 10000
         });
 
         await transporter.sendMail({
@@ -1102,7 +1108,7 @@ Provide 2 short, bulleted actionable paragraphs in Thai:
       username: sender?.username || 'SYSTEM',
       role: sender?.role || 'DCC',
       action: 'Send Stakeholder Email',
-      details: `[${cardDarNo}] ส่ง Flex Card จาก ${effectiveReplyTo} ถึง (${uniqueEmails.length} อีเมล: ${uniqueEmails.join(', ')}) เรื่อง "${finalSubject}" [${deliveryMode === 'smtp' ? 'SMTP Delivered' : 'Mail Queue Recorded'}]`,
+      details: `[${cardDarNo}] ส่ง Flex Card จาก ${effectiveReplyTo} ถึง (${uniqueEmails.length} อีเมล: ${uniqueEmails.join(', ')}) เรื่อง "${finalSubject}" [${deliveryMode === 'smtp' ? 'SMTP Delivered' : 'Prepared Mailto Draft'}]`,
       ipAddress: '127.0.0.1'
     };
 
@@ -1121,11 +1127,13 @@ Provide 2 short, bulleted actionable paragraphs in Thai:
       }
     }
 
-    const mailtoUrl = `mailto:${uniqueEmails.join(',')}?subject=${encodeURIComponent(finalSubject)}&body=${encodeURIComponent(finalMessage)}`;
+    const safeMailtoBody = finalMessage.length > 1750 ? `${finalMessage.slice(0, 1750)}\n...` : finalMessage;
+    const mailtoUrl = `mailto:${uniqueEmails.join(',')}?subject=${encodeURIComponent(finalSubject)}&body=${encodeURIComponent(safeMailtoBody)}`;
 
     res.json({
       success: true,
       mode: deliveryMode,
+      smtpConfigured,
       recipientCount: uniqueEmails.length,
       recipients: uniqueEmails,
       recipientNames: recipientNames || [],

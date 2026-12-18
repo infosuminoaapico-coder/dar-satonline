@@ -344,7 +344,9 @@ export default function ApprovalHub({
                             ...dar,
                             notifyUserIds: emailSelectedIdsMap[dar.id] || dar.notifyUserIds || [],
                             lastEmailSentAt: info.timestamp
-                          }
+                          },
+                          mode: info.mode,
+                          mailtoUrl: info.mailtoUrl
                         });
                       }}
                     />

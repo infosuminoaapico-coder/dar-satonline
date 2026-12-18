@@ -92,11 +92,12 @@ export async function handler(event: { httpMethod?: string; body?: string | null
   const finalSubject = subject || `[QMS DAR] Notification - ${darNo || 'DAR Request'}`;
   const finalMessage = message || '';
 
-  const smtpHost = process.env.SMTP_HOST;
-  const smtpPort = Number(process.env.SMTP_PORT || 587);
-  const smtpUser = process.env.SMTP_USER;
-  const smtpPass = process.env.SMTP_PASS;
-  const smtpFromAddress = process.env.SMTP_FROM || smtpUser || senderEmail || 'no-reply@suminoaapico.com';
+  const smtpHost = (process.env.SMTP_HOST || '').trim();
+  const smtpPort = Number((process.env.SMTP_PORT || '587').trim());
+  const smtpUser = (process.env.SMTP_USER || '').trim();
+  const smtpPass = (process.env.SMTP_PASS || '').trim();
+  const smtpFromAddress =
+    (process.env.SMTP_FROM || '').trim() || smtpUser || senderEmail || 'no-reply@suminoaapico.com';
   const formattedFrom = `${senderDisplayName.replace(/["<>]/g, '')} <${smtpFromAddress}>`;
   const effectiveReplyTo = senderEmail || smtpFromAddress;
 
@@ -234,14 +235,18 @@ export async function handler(event: { httpMethod?: string; body?: string | null
 </body>
 </html>`;
 
-  let deliveryMode: 'smtp' | 'recorded' = 'recorded';
-  if (smtpHost && smtpUser && smtpPass) {
+  const smtpConfigured = Boolean(smtpHost && smtpUser && smtpPass);
+  let deliveryMode: 'smtp' | 'mailto' = 'mailto';
+  if (smtpConfigured) {
     try {
       const transporter = nodemailer.createTransport({
         host: smtpHost,
         port: smtpPort,
         secure: smtpPort === 465,
-        auth: { user: smtpUser, pass: smtpPass }
+        auth: { user: smtpUser, pass: smtpPass },
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
+        socketTimeout: 10000
       });
 
       await transporter.sendMail({
@@ -263,7 +268,8 @@ export async function handler(event: { httpMethod?: string; body?: string | null
   }
 
   const timestamp = new Date().toISOString();
-  const mailtoUrl = `mailto:${uniqueEmails.join(',')}?subject=${encodeURIComponent(finalSubject)}&body=${encodeURIComponent(finalMessage)}`;
+  const safeBody = finalMessage.length > 1750 ? `${finalMessage.slice(0, 1750)}\n...` : finalMessage;
+  const mailtoUrl = `mailto:${uniqueEmails.join(',')}?subject=${encodeURIComponent(finalSubject)}&body=${encodeURIComponent(safeBody)}`;
 
   return {
     statusCode: 200,
@@ -271,6 +277,7 @@ export async function handler(event: { httpMethod?: string; body?: string | null
     body: JSON.stringify({
       success: true,
       mode: deliveryMode,
+      smtpConfigured,
       recipientCount: uniqueEmails.length,
       recipients: uniqueEmails,
       recipientNames: recipientNames || [],

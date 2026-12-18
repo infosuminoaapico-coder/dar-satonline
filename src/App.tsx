@@ -19,7 +19,7 @@ import MyRequestsView from './components/MyRequestsView';
 import ProfileView from './components/ProfileView';
 import RoleManagementView from './components/RoleManagementView';
 
-import { Menu, X, Landmark, ShieldCheck, User as UserIcon, LogOut, Cloud, UploadCloud } from 'lucide-react';
+import { Menu, X, Landmark, ShieldCheck, User as UserIcon, LogOut, Cloud, UploadCloud, Mail, ExternalLink } from 'lucide-react';
 import { onAuthStateChanged, signInWithPopup, signOut, User as FirebaseUser } from 'firebase/auth';
 import { auth, googleProvider } from './firebase';
 import {
@@ -93,8 +93,13 @@ export default function App() {
   const [activeDarForForm, setActiveDarForForm] = useState<DARForm | null>(null);
   const [deepLinkHandled, setDeepLinkHandled] = useState<boolean>(false);
 
-  // UI Toast state
+  // UI Toast & Pending Mailto Fallback Banner state
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'info' | 'error' } | null>(null);
+  const [pendingMailtoDraft, setPendingMailtoDraft] = useState<{
+    darNo: string;
+    recipientCount: number;
+    mailtoUrl: string;
+  } | null>(null);
 
   const triggerToast = (msg: string, type: 'success' | 'info' | 'error' = 'success') => {
     setToast({ message: msg, type });
@@ -708,11 +713,25 @@ export default function App() {
       }
     }
 
+    if (info.mode !== 'smtp' && info.mailtoUrl) {
+      setPendingMailtoDraft({
+        darNo: info.darNo,
+        recipientCount: info.recipientCount,
+        mailtoUrl: info.mailtoUrl
+      });
+    } else if (info.mode === 'smtp') {
+      setPendingMailtoDraft(null);
+    }
+
     triggerToast(
-      lang === 'TH'
-        ? `ดำเนินการส่งอีเมล์จาก ${currentUser.email} (${info.recipientCount} อีเมล)${savedToFirebase ? ' และบันทึกลง Firebase แล้ว' : ' แล้ว'}`
-        : `${info.darNo} メール通知を処理しました (${info.recipientCount}件)${savedToFirebase ? '・Firebase保存完了' : ''}`,
-      'success'
+      info.mode === 'smtp'
+        ? lang === 'TH'
+          ? `ส่งอีเมล์จาก ${currentUser.email} (${info.recipientCount} อีเมล)${savedToFirebase ? ' และบันทึกลง Firebase แล้ว' : ' แล้ว'}`
+          : `${info.darNo} メール送信完了 (${info.recipientCount}件)${savedToFirebase ? '・Firebase保存完了' : ''}`
+        : lang === 'TH'
+        ? `ยังไม่ได้ตั้งค่า SMTP บน Netlify — กรุณากดเปิดโปรแกรมอีเมล (Outlook / Mail) เพื่อส่ง ${info.darNo}`
+        : `SMTP未設定のためメールアプリから送信してください (${info.darNo})`,
+      info.mode === 'smtp' ? 'success' : 'info'
     );
   };
 
@@ -1010,6 +1029,42 @@ export default function App() {
 
         {/* Actionable Render Content Body */}
         <main className="flex-1 overflow-y-auto p-6 md:p-8 space-y-6 scrollbar-thin print:p-0 bg-sky-50/40">
+          {pendingMailtoDraft && (
+            <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print shadow-sm">
+              <div className="flex items-start gap-2.5 text-xs text-amber-950">
+                <Mail className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold">
+                    {lang === 'TH'
+                      ? `แจ้งเตือน ${pendingMailtoDraft.darNo}: เซิร์ฟเวอร์นี้ (Netlify) ยังไม่ได้ตั้งค่า SMTP สำหรับส่งอีเมลอัตโนมัติ`
+                      : `${pendingMailtoDraft.darNo}: SMTP is not configured on this host yet`}
+                  </div>
+                  <div className="text-[11px] text-amber-800 mt-0.5">
+                    {lang === 'TH'
+                      ? `กดปุ่มด้านขวาเพื่อเปิดโปรแกรมอีเมล (Outlook / Mail) ส่งถึงผู้เกี่ยวข้อง ${pendingMailtoDraft.recipientCount} อีเมลได้ทันที หรือตั้งค่า SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS ใน Netlify`
+                      : `Click to open your email app (${pendingMailtoDraft.recipientCount} recipients), or set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS in Netlify.`}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={pendingMailtoDraft.mailtoUrl}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-xl transition-colors whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{lang === 'TH' ? 'เปิด Outlook / Mail เพื่อส่ง' : 'Open Email App'}</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPendingMailtoDraft(null)}
+                  className="p-2 text-amber-700 hover:bg-amber-100 rounded-xl transition-colors cursor-pointer"
+                  aria-label="Dismiss email notice"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
           {firebaseUser && dars.length === 0 && (
             <div className="bg-white border border-sky-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print shadow-sm">
               <div className="flex items-center gap-2.5 text-xs text-slate-700">

@@ -45,6 +45,7 @@ export interface DarEmailDispatchRequest {
 export interface DarEmailDispatchResponse {
   success: boolean;
   mode: 'smtp' | 'recorded' | 'mailto';
+  smtpConfigured?: boolean;
   recipientCount: number;
   recipients: string[];
   recipientNames: string[];
@@ -91,9 +92,11 @@ export async function dispatchDarEmail(
   });
 
   if (primary.ok && primary.data?.success) {
+    const isSmtpSent = primary.data.mode === 'smtp';
     return {
       success: true,
-      mode: primary.data.mode || 'recorded',
+      mode: isSmtpSent ? 'smtp' : 'mailto',
+      smtpConfigured: Boolean(primary.data.smtpConfigured ?? isSmtpSent),
       recipientCount: primary.data.recipientCount || uniqueEmails.length,
       recipients: primary.data.recipients || uniqueEmails,
       recipientNames: primary.data.recipientNames || payload.recipientNames || [],
@@ -113,9 +116,11 @@ export async function dispatchDarEmail(
     });
 
     if (netlifyFn.ok && netlifyFn.data?.success) {
+      const isSmtpSent = netlifyFn.data.mode === 'smtp';
       return {
         success: true,
-        mode: netlifyFn.data.mode || 'recorded',
+        mode: isSmtpSent ? 'smtp' : 'mailto',
+        smtpConfigured: Boolean(netlifyFn.data.smtpConfigured ?? isSmtpSent),
         recipientCount: netlifyFn.data.recipientCount || uniqueEmails.length,
         recipients: netlifyFn.data.recipients || uniqueEmails,
         recipientNames: netlifyFn.data.recipientNames || payload.recipientNames || [],
@@ -149,6 +154,7 @@ export async function dispatchDarEmail(
   return {
     success: true,
     mode: 'mailto',
+    smtpConfigured: false,
     recipientCount: uniqueEmails.length,
     recipients: uniqueEmails,
     recipientNames: payload.recipientNames || [],
